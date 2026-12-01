@@ -244,6 +244,6 @@ test('App nennt sich selbst und hat einen eigenen Cache', () => {
   const app = readFileSync(join(root, '../gaeb/js/app.js'), 'utf8');
   assert.match(app, /GAEB-Umwandler/);
   assert.doesNotMatch(app, /xlsx_to_gaeb/);
-  assert.match(readFileSync(join(root, '../gaeb/sw.js'), 'utf8'), /gaeb-v1\.1\.1/);
+  assert.match(readFileSync(join(root, '../gaeb/sw.js'), 'utf8'), /gaeb-v1\.1\.2/);
   assert.equal(readdirSync(join(root, '../gaeb')).includes('index.html'), true);
 });

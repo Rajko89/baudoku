@@ -120,6 +120,7 @@ input[type="text"] {
   border-radius: 16px;
 }
 .downloads a, .downloads button { flex: 1 1 150px; justify-content: center; text-align: center; font-weight: 700; min-height: 56px; }
+.downloads a.notfall { flex: 1 1 100%; background: white; color: var(--green-dark); border-color: var(--green); }
 #download-status { flex: 1 1 100%; margin: 0; }
 table { width: 100%; border-collapse: collapse; font-size: 15px; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }

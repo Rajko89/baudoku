@@ -97,7 +97,7 @@ try {
   const sw = await page.evaluate(async (url) => (await (await fetch(url, { cache: 'no-store' })).text()), `${base}sw.js`);
   const haupt = await page.evaluate(async (url) => (await (await fetch(url, { cache: 'no-store' })).text()), `http://127.0.0.1:${port}/baudoku/sw.js`);
   const zwei = await page.evaluate(async (url) => (await (await fetch(url, { cache: 'no-store' })).text()), `http://127.0.0.1:${port}/baudoku/zwei/sw.js`);
-  assert.match(sw, /gaeb-v1\.1\.1/);
+  assert.match(sw, /gaeb-v1\.1\.2/);
   assert.match(haupt, /baudoku-v1\.7\.14/);
   assert.match(haupt, /\/gaeb\//);
   assert.match(zwei, /unregister/);

@@ -1,5 +1,5 @@
 // Eigener Cache nur für /gaeb/. Löscht keine Caches von Baudoku oder Baudoku 2.
-const VERSION = 'gaeb-v1.1.1';
+const VERSION = 'gaeb-v1.1.2';
 const ASSET_PATHS = [
   './',
   './index.html',
@@ -21,7 +21,18 @@ const assetUrl = (path) => new URL(path, self.location).href;
 const ASSETS = ASSET_PATHS.map(assetUrl);
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const cache = await caches.open(VERSION);
+    await Promise.all(ASSETS.map(async (url) => {
+      const res = await fetch(url, { cache: 'reload' });
+      if (!res.ok) throw new Error(url);
+      await cache.put(url, res);
+    }));
+    await self.skipWaiting();
+  })());
+});
+self.addEventListener('message', (e) => {
+  if (e.data === 'skip-waiting') self.skipWaiting();
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil(

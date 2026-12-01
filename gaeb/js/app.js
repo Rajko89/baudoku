@@ -104,15 +104,54 @@ function meldeDownload(text) {
   p.textContent = text;
 }
 
+function teilenAnzeigen() {
+  try {
+    const grob = window.matchMedia('(pointer: coarse)').matches;
+    const schmal = window.matchMedia('(max-width: 900px)').matches;
+    return grob || schmal;
+  } catch { return false; }
+}
+
 function downloadKnopf(bytes, name, mime, label) {
   const a = document.createElement('a');
   const blob = dateiBlob(bytes, mime);
-  a.href = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(blob);
+  a.href = url;
   a.download = name;
   a.setAttribute('download', name);
-  a.rel = 'noopener';
+  a.type = mime || 'application/octet-stream';
   a.textContent = label;
-  a.addEventListener('click', () => meldeDownload(`Download gestartet: ${name}`));
+  a.addEventListener('click', () => {
+    meldeDownload(`Download gestartet: ${name}`);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  });
+  return a;
+}
+
+function notfallKnopf(bytes, name, mime) {
+  const a = downloadKnopf(bytes, name, mime, `Falls nichts passiert: ${name} hier klicken`);
+  a.className = 'notfall';
+  a.addEventListener('click', async (ev) => {
+    if (typeof window.showSaveFilePicker !== 'function') return;
+    ev.preventDefault();
+    const endung = (String(name).match(/\.[A-Za-z0-9]+$/) || ['.d83'])[0].toLowerCase();
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: name,
+        types: [{ description: 'GAEB-Datei', accept: { 'application/octet-stream': [endung] } }],
+      });
+      const ziel = await handle.createWritable();
+      await ziel.write(dateiBlob(bytes, mime));
+      await ziel.close();
+      meldeDownload(`Gespeichert: ${name}`);
+    } catch (e) {
+      if (e && e.name === 'AbortError') { meldeDownload('Speichern abgebrochen'); return; }
+      const ersatz = downloadKnopf(bytes, name, mime, name);
+      document.body.appendChild(ersatz);
+      ersatz.click();
+      setTimeout(() => ersatz.remove(), 60000);
+    }
+  });
   return a;
 }
 
@@ -123,22 +162,19 @@ function teilenKnopf(bytes, name, mime, label) {
   knopf.addEventListener('click', async () => {
     const blob = dateiBlob(bytes, mime);
     const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
-    if (typeof navigator.share === 'function') {
-      try {
-        const kann = typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] });
-        if (kann) {
-          await navigator.share({ files: [file], title: name });
-          meldeDownload(`Geteilt: ${name}`);
-          return;
-        }
-      } catch (e) {
-        if (e && e.name === 'AbortError') { meldeDownload('Teilen abgebrochen'); return; }
+    try {
+      if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: name });
+        meldeDownload(`Geteilt: ${name}`);
+        return;
       }
+    } catch (e) {
+      if (e && e.name === 'AbortError') { meldeDownload('Teilen abgebrochen'); return; }
     }
     const a = downloadKnopf(bytes, name, mime, label);
     document.body.appendChild(a);
     a.click();
-    a.remove();
+    setTimeout(() => a.remove(), 60000);
   });
   return knopf;
 }
@@ -178,7 +214,8 @@ function zeichne(titel, lv, extra) {
     status.hidden = true;
     for (const d of extra.downloads) {
       row.append(downloadKnopf(d.bytes, d.name, d.mime, d.label));
-      row.append(teilenKnopf(d.bytes, d.name, d.mime, d.teilen || 'Teilen'));
+      if (teilenAnzeigen() && d.teilen) row.append(teilenKnopf(d.bytes, d.name, d.mime, d.teilen));
+      row.append(notfallKnopf(d.bytes, d.name, d.mime));
     }
     if (extra.ansehen) {
       const knopf = document.createElement('button');
@@ -559,5 +596,23 @@ ablegen($('view-drop'), $('view-file'));
 laden();
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+  let neuGeladen = false;
+  let hatteController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hatteController) { hatteController = true; return; }
+    if (neuGeladen) return;
+    neuGeladen = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register('./sw.js', { scope: './' }).then((reg) => {
+    const wecken = (worker) => { if (worker) worker.postMessage('skip-waiting'); };
+    wecken(reg.waiting);
+    reg.addEventListener('updatefound', () => {
+      const inst = reg.installing;
+      if (!inst) return;
+      inst.addEventListener('statechange', () => {
+        if (inst.state === 'installed' && navigator.serviceWorker.controller) wecken(inst);
+      });
+    });
+  }).catch(() => {});
 }
