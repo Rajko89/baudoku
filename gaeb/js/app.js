@@ -92,13 +92,55 @@ function tabelle(lv) {
   return wrap;
 }
 
+function dateiBlob(bytes, mime) {
+  const roh = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  return new Blob([roh], { type: mime || 'application/octet-stream' });
+}
+
+function meldeDownload(text) {
+  const p = document.getElementById('download-status');
+  if (!p) return;
+  p.hidden = false;
+  p.textContent = text;
+}
+
 function downloadKnopf(bytes, name, mime, label) {
   const a = document.createElement('a');
-  const blob = new Blob([bytes], { type: mime });
+  const blob = dateiBlob(bytes, mime);
   a.href = URL.createObjectURL(blob);
   a.download = name;
+  a.setAttribute('download', name);
+  a.rel = 'noopener';
   a.textContent = label;
+  a.addEventListener('click', () => meldeDownload(`Download gestartet: ${name}`));
   return a;
+}
+
+function teilenKnopf(bytes, name, mime, label) {
+  const knopf = document.createElement('button');
+  knopf.type = 'button';
+  knopf.textContent = label;
+  knopf.addEventListener('click', async () => {
+    const blob = dateiBlob(bytes, mime);
+    const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+    if (typeof navigator.share === 'function') {
+      try {
+        const kann = typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] });
+        if (kann) {
+          await navigator.share({ files: [file], title: name });
+          meldeDownload(`Geteilt: ${name}`);
+          return;
+        }
+      } catch (e) {
+        if (e && e.name === 'AbortError') { meldeDownload('Teilen abgebrochen'); return; }
+      }
+    }
+    const a = downloadKnopf(bytes, name, mime, label);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  });
+  return knopf;
 }
 
 function zeichne(titel, lv, extra) {
@@ -130,18 +172,27 @@ function zeichne(titel, lv, extra) {
     const row = document.createElement('div');
     row.className = 'downloads';
     row.id = 'downloads';
-    for (const d of extra.downloads) row.append(downloadKnopf(d.bytes, d.name, d.mime, d.label));
+    const status = document.createElement('p');
+    status.id = 'download-status';
+    status.className = 'ok';
+    status.hidden = true;
+    for (const d of extra.downloads) {
+      row.append(downloadKnopf(d.bytes, d.name, d.mime, d.label));
+      row.append(teilenKnopf(d.bytes, d.name, d.mime, d.teilen || 'Teilen'));
+    }
     if (extra.ansehen) {
       const knopf = document.createElement('button');
       knopf.type = 'button';
       knopf.textContent = 'Im Viewer öffnen';
-      knopf.addEventListener('click', () => zeigeViewer(extra.ansehen, 'erzeugt.P83'));
+      knopf.addEventListener('click', () => zeigeViewer(extra.ansehen, 'erzeugt.p83'));
       row.append(knopf);
     }
-    box.append(row);
+    row.append(status);
+    box.prepend(row);
   }
   if (lv.length) box.append(tabelle(lv));
-  box.scrollIntoView({ block: 'nearest' });
+  const ziele = $('downloads') || box;
+  ziele.scrollIntoView({ block: 'start' });
 }
 
 function optionen() {
@@ -260,14 +311,14 @@ $('excel-form').addEventListener('submit', async (e) => {
     extra.reparse = reparse;
     extra.ok = reparse.length ? 'Rücklese-Prüfung: Fehler' : 'Rücklese-Prüfung: OK';
     extra.downloads.push(
-      { bytes: d83.bytes, name: `${name}.D83`, mime: 'application/octet-stream', label: 'D83 herunterladen (Codepage 850)' },
-      { bytes: p83.bytes, name: `${name}.P83`, mime: 'application/octet-stream', label: 'P83 herunterladen' },
+      { bytes: d83.bytes, name: `${name}.d83`, mime: 'application/octet-stream', label: 'D83 herunterladen (Codepage 850)', teilen: 'D83 teilen' },
+      { bytes: p83.bytes, name: `${name}.p83`, mime: 'application/octet-stream', label: 'P83 herunterladen', teilen: 'P83 teilen' },
     );
     extra.ansehen = p83.bytes;
     if (opt.ansi) {
       const ansi = schreibeD83(gelesen.lv, kopf, 'cp1252', opt.leere, opt.ascii, []);
       extra.hinweise.push(...zeichenHinweis(ansi.zeichen, 'D83 ANSI'));
-      extra.downloads.push({ bytes: ansi.bytes, name: `${name}_ANSI.D83`, mime: 'application/octet-stream', label: 'D83 herunterladen (ANSI)' });
+      extra.downloads.push({ bytes: ansi.bytes, name: `${name}_ANSI.d83`, mime: 'application/octet-stream', label: 'D83 herunterladen (ANSI)', teilen: 'ANSI teilen' });
     }
   }
   zeichne('Prüfansicht', gelesen.lv, extra);
@@ -304,6 +355,7 @@ $('gaeb-form').addEventListener('submit', async (e) => {
       bytes: xlsx, name: `${name}.xlsx`,
       mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       label: 'Excel herunterladen',
+      teilen: 'Excel teilen',
     }] : [],
   });
 });
