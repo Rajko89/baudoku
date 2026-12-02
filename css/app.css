@@ -173,6 +173,11 @@ body:has(.me) .toast{top:calc(130px + var(--safe-t));bottom:auto}
 #drawCtx .btn{flex:1;min-height:48px;background:#fff;color:#1f2933}
 .arrow-labels{display:flex;flex-wrap:wrap;gap:6px;width:100%}
 .arrow-labels button{min-height:44px;padding:0 10px;border:0;border-radius:10px;background:#fff;color:#1f2933;font-weight:700;font-size:.85rem}
+.fav{display:inline-flex;align-items:center;gap:4px}
+.fav .fav-x{min-width:44px;min-height:44px;padding:0;background:#c92a2a;color:#fff}
+#drawFav{flex:1 1 100%;display:flex;align-items:center;gap:8px;color:#fff;font-weight:700;min-height:48px}
+#drawFav[hidden]{display:none!important}
+#drawFav input{flex:none;width:28px;height:28px;min-width:28px;min-height:28px}
 .arrow-labels button.on{background:var(--accent);color:#fff}
 .part-sum{margin:12px 0;border-radius:12px;overflow:hidden;background:#fff;border:1px solid var(--line)}
 .part-sum h3{margin:0;padding:10px 12px;background:var(--header);color:var(--header-fg);font-size:1rem}

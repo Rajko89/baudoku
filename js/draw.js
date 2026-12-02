@@ -19,8 +19,40 @@ export function speicherArt(hatBestehendeKopie) {
   return hatBestehendeKopie ? 'fragen' : 'anlegen';
 }
 
-const ARROW_LABELS = ['Kamin', 'Dachablauf', 'Notablauf', 'Wandanschluss', 'Dachrinne', 'Attika', 'Lichtkuppel', 'Entlüftung', 'Antenne', 'Gaube', 'Dachfenster'];
-const PART_NAMES = [...ARROW_LABELS, 'Blende', 'Traufe', 'Ortgang', 'First', 'Kehle', 'Grat'];
+export const LABEL_TEMPLATES = ['Wandanschluss', 'Attika', 'Dachrinne'];
+export const FAVORITES_KEY = 'baudoku-label-favorites';
+export function normalizeLabel(name) {
+  return String(name || '').replace(/\s+/g, ' ').trim();
+}
+export function readFavorites(store) {
+  try {
+    const raw = JSON.parse(store.getItem(FAVORITES_KEY) || '[]');
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set(LABEL_TEMPLATES.map((n) => n.toLowerCase()));
+    const out = [];
+    for (const item of raw) {
+      const text = normalizeLabel(item);
+      const key = text.toLowerCase();
+      if (!text || seen.has(key)) continue;
+      seen.add(key);
+      out.push(text);
+    }
+    return out;
+  } catch { return []; }
+}
+export function addFavorite(store, name) {
+  const text = normalizeLabel(name);
+  if (!text || LABEL_TEMPLATES.some((n) => n.toLowerCase() === text.toLowerCase())) return readFavorites(store);
+  const next = [text, ...readFavorites(store).filter((x) => x.toLowerCase() !== text.toLowerCase())];
+  store.setItem(FAVORITES_KEY, JSON.stringify(next));
+  return next;
+}
+export function removeFavorite(store, name) {
+  const key = normalizeLabel(name).toLowerCase();
+  const next = readFavorites(store).filter((x) => x.toLowerCase() !== key);
+  store.setItem(FAVORITES_KEY, JSON.stringify(next));
+  return next;
+}
 const INK = '#e8590c';
 const MEASURE = '#1c7ed6';
 export const LINE_COLORS = [
@@ -36,9 +68,19 @@ export const LINE_COLORS = [
   { name: 'Weiß', hex: '#ffffff' },
 ];
 const ICON_KINDS = new Set(['damage', 'leak', 'water', 'gutter', 'penetration', 'mark']);
+export const LABELED_SYMBOLS = {
+  gully: { label: 'Gully', shape: 'circle' },
+  luefter: { label: 'Lüfter', shape: 'circle' },
+  kamin: { label: 'Kamin', shape: 'rect' },
+  lichtkuppel: { label: 'Lichtkuppel', shape: 'rect' },
+  fenster: { label: 'Fenster', shape: 'rect' },
+};
+const LABELED_KINDS = new Set(Object.keys(LABELED_SYMBOLS));
+function isStamp(kind) { return ICON_KINDS.has(kind) || LABELED_KINDS.has(kind); }
 const SYMBOL_BUTTONS = [
   ['arrow', 'Pfeil'], ['mark', 'Kreis'], ['damage', 'Schaden'], ['leak', 'Undicht'],
   ['water', 'Wasserlauf'], ['gutter', 'Dachrinne'], ['penetration', 'Durchdringung'],
+  ['gully', 'Gully'], ['luefter', 'Lüfter'], ['kamin', 'Kamin'], ['lichtkuppel', 'Lichtkuppel'], ['fenster', 'Fenster'],
 ];
 function edgeLook(e) {
   return { color: e.color || (e.free ? '#7048e8' : '#1f2933'), dash: e.dash != null ? !!e.dash : !!e.free };
@@ -258,6 +300,41 @@ function paintIcon(ctx, kind, x, y, r, color, selected, z = 1) {
   }
   ctx.restore();
 }
+function paintLabeled(ctx, s, x, y, r, selected, z = 1) {
+  const spec = LABELED_SYMBOLS[s.kind];
+  if (!spec) return;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (selected) {
+    ctx.beginPath();
+    ctx.arc(x, y, r + 7 * z, 0, Math.PI * 2);
+    ctx.strokeStyle = '#0b7285';
+    ctx.lineWidth = 2 * z;
+    ctx.stroke();
+  }
+  ctx.strokeStyle = s.color || '#111111';
+  ctx.lineWidth = Math.max(1.5, 1.7 * z);
+  if (spec.shape === 'circle') {
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.7, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    const side = r * 1.2;
+    ctx.strokeRect(x - side / 2, y - side / 2, side, side);
+  }
+  const text = s.text || spec.label;
+  const size = Math.max(13, 14 * z);
+  ctx.font = `700 ${size}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.lineWidth = Math.max(3, 3.5 * z);
+  ctx.strokeStyle = '#fff';
+  ctx.strokeText(text, x, y + r * 0.9);
+  ctx.fillStyle = '#111111';
+  ctx.fillText(text, x, y + r * 0.9);
+  ctx.restore();
+}
 function paintDoc(ctx, doc, w, h, selected) {
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   drawStrokes(ctx, (doc.strokes || []).map((s) => ({ points: s.points, width: s.width || 0.012, color: s.color })), w, h);
@@ -304,6 +381,10 @@ function paintDoc(ctx, doc, w, h, selected) {
   for (const d of doc.dims || []) paintDimLine(ctx, d.x1 * w, d.y1 * h, d.x2 * w, d.y2 * h, dimCaption(d), selected === d.id, zDoc);
   for (const m of doc.markers || []) paintMarkerDot(ctx, m.x * w, m.y * h, m.n, selected === m.id, zDoc);
   for (const s of doc.shapes || []) {
+    if (LABELED_KINDS.has(s.kind)) {
+      paintLabeled(ctx, s, s.x * w, s.y * h, (s.d || 0.075) / 2 * w, selected === s.id, zDoc);
+      continue;
+    }
     if (ICON_KINDS.has(s.kind)) {
       paintIcon(ctx, s.kind, s.x * w, s.y * h, (s.d || 0.08) / 2 * w, s.color, selected === s.id, zDoc);
       continue;
@@ -368,6 +449,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   let redo = [];
   let snapOn = localStorage.getItem('baudoku-snap') !== '0';
   let symbolsOpen = false;
+  let favAsk = '';
   let active = null;
   let selectedEdge = null;
   let selectedText = null;
@@ -410,6 +492,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     <form id="drawForm" hidden>
       <input id="drawInput" autocomplete="off">
       <select id="drawUnit"><option value="m">m</option><option value="cm">cm</option><option value="mm">mm</option></select>
+      <label id="drawFav" hidden><input type="checkbox" id="drawFavBox"> Als Favorit speichern</label>
       <button type="submit" class="btn primary">OK</button>
       <button type="button" id="drawDel" class="btn danger">Löschen</button>
     </form>
@@ -652,16 +735,13 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const arrowOn = detail === 'shape' ? (doc.shapes || []).find((s) => s.id === selectedShape && s.kind === 'arrow') : null;
     if (labelBox) {
       labelBox.hidden = !arrowOn;
-      labelBox.innerHTML = arrowOn ? `${ARROW_LABELS.map((l) => `<button type="button" data-arrow-label="${l}" class="${arrowOn.text === l ? 'on' : ''}">${l}</button>`).join('')}<button type="button" id="btn-arrow-text" data-arrow-label="__custom">Eigener Text…</button><button type="button" data-arrow-label="__clear">ohne Text</button><button type="button" id="btn-arrow-side">Seite wechseln</button>` : '';
+      labelBox.innerHTML = arrowOn ? labelChoices(arrowOn.text || '', 'data-arrow-label') + '<button type="button" id="btn-arrow-side">Seite wechseln</button>' : '';
     }
     const nameBox = el.querySelector('#lineNames');
     const lineOn = detail === 'line' ? edgeById(doc, selectedEdge) : null;
     if (nameBox) {
       nameBox.hidden = !lineOn;
-      const current = String(lineOn?.name || '').trim().toLowerCase();
-      const recent = recentPartNames().filter((n) => !PART_NAMES.some((p) => p.toLowerCase() === n.toLowerCase()));
-      const btn = (label, value) => `<button type="button" data-line-name="${escAttr(value)}" class="${current && current === String(label).trim().toLowerCase() ? 'on' : ''}">${escAttr(label)}</button>`;
-      nameBox.innerHTML = lineOn ? `${[...PART_NAMES, ...recent].map((l) => btn(l, l)).join('')}${btn('Eigener Name…', '__custom')}${btn('Name entfernen', '__clear')}` : '';
+      nameBox.innerHTML = lineOn ? labelChoices(lineOn.name || '', 'data-line-name') : '';
     }
     el.querySelector('#drawMsg').textContent = msg;
     const ctxBar = el.querySelector('#drawCtx');
@@ -808,6 +888,10 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       ctx2.setLineDash([]);
     };
     for (const s of d.shapes || []) {
+      if (LABELED_KINDS.has(s.kind)) {
+        paintLabeled(ctx2, s, X(s.x), Y(s.y), (s.d || 0.075) / 2 * view.iw * view.s, selectedShape === s.id, z);
+        continue;
+      }
       if (ICON_KINDS.has(s.kind)) {
         paintIcon(ctx2, s.kind, X(s.x), Y(s.y), (s.d || 0.08) / 2 * view.iw * view.s, s.color, selectedShape === s.id, z);
         continue;
@@ -945,7 +1029,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const list = [...(doc.shapes || [])].reverse();
     for (const s of list) {
       if (s.kind === 'arrow') { if (arrowPart(s, p)) return s; continue; }
-      if (s.kind === 'circle' || ICON_KINDS.has(s.kind)) {
+      if (s.kind === 'circle' || isStamp(s.kind)) {
         const dx = (p[0] - s.x) * kx;
         const dy = (p[1] - s.y) * ky;
         const vis = (s.d || 0) / 2 * kx;
@@ -962,6 +1046,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   }
   function symbolAt(kind, x, y) {
     const box = symbolBox(view.iw || img.naturalWidth || img.width || 1000, view.ih || img.naturalHeight || img.height || 1400);
+    if (LABELED_SYMBOLS[kind]) return { kind, x: clamp(x), y: clamp(y), d: 0.075, text: LABELED_SYMBOLS[kind].label, color: lineColor, symbol: true };
     if (ICON_KINDS.has(kind)) return { kind, x: clamp(x), y: clamp(y), d: Math.max(box.d * 6, 0.14), color: lineColor, symbol: true };
     if (kind === 'circle') return { kind: 'circle', x: clamp(x), y: clamp(y), d: box.d, w: box.w, h: box.h, color: lineColor, dash: false, symbol: true };
     const left = Math.max(0, Math.min(1 - box.w, x - box.w / 2));
@@ -1124,6 +1209,12 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     input.setAttribute('inputmode', decimal ? 'decimal' : 'text');
     input.placeholder = mode === 'dim' ? 'z. B. 3,45' : mode === 'marker' ? 'Kurze Notiz' : '';
     unit.hidden = !decimal;
+    const fav = el.querySelector('#drawFav');
+    if (fav) {
+      fav.hidden = mode !== 'line-name' && mode !== 'arrow-text';
+      const box = el.querySelector('#drawFavBox');
+      if (box) box.checked = false;
+    }
     el.querySelector('#drawDel').hidden = mode === 'measure' || mode === 'dim' ? !(selectedEdge || selectedDim) : !(selectedText || selectedMarker);
     setTimeout(() => { if (gen === formGen && !form.hidden) { input.focus(); input.select?.(); } }, 30);
   }
@@ -1159,10 +1250,12 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     } else if (form.dataset.mode === 'text-edit' && selectedText) {
       await commit(input.value.trim() ? editText(doc, selectedText, input.value.trim()) : deleteText(doc, selectedText));
     } else if (form.dataset.mode === 'arrow-text' && selectedShape) {
-      await commit(patchShape(doc, selectedShape, { text: input.value.trim() }));
+      const t = input.value.trim();
+      if (t && el.querySelector('#drawFavBox')?.checked) addFavorite(localStorage, t);
+      await commit(patchShape(doc, selectedShape, { text: t }));
     } else if (form.dataset.mode === 'line-name' && selectedEdge) {
       const t = input.value.trim();
-      if (t) rememberPartName(t);
+      if (t && el.querySelector('#drawFavBox')?.checked) addFavorite(localStorage, t);
       await commit(setEdgeName(doc, selectedEdge, t));
     }
     if (gen === formGen) form.hidden = true;
@@ -1262,7 +1355,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       });
       return;
     }
-    if (ICON_KINDS.has(tool)) {
+    if (isStamp(tool)) {
       if (shapeHit) { grabShape(shapeHit); return; }
       active = { tool: 'symbol', kind: tool, x0: p[0], y0: p[1], raw: [p[0], p[1]] };
       return;
@@ -1631,7 +1724,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     if (pointers.size > 0) { beginPinch(); return; }
     const movedPx = down ? Math.hypot(ev.clientX - down.x, ev.clientY - down.y) : 0;
     const tap = !down || movedPx <= 14;
-    const placing = tool === 'rect' || tool === 'circle' || tool === 'arrow' || tool === 'dim' || tool === 'marker' || ICON_KINDS.has(tool);
+    const placing = tool === 'rect' || tool === 'circle' || tool === 'arrow' || tool === 'dim' || tool === 'marker' || isStamp(tool);
     const doubleShape = !down || tool === 'pen' || tool === 'measure' ? null : down.shape;
     if (tap && !(placing && !doubleShape) && Date.now() - lastTapAt < 360 && Math.hypot(ev.clientX - lastTapX, ev.clientY - lastTapY) < 32) {
       const textHit = !down || tool === 'measure' || placing ? null : down.text;
@@ -1685,6 +1778,14 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       if (s) await commit(patchShape(doc, s.id, { side: s.side === -1 ? 1 : -1 }));
       return;
     }
+    if (b.dataset.favDel) { favAsk = b.dataset.favDel; paint(); return; }
+    if (b.dataset.favNo) { favAsk = ''; paint(); return; }
+    if (b.dataset.favYes) {
+      removeFavorite(localStorage, b.dataset.favYes);
+      favAsk = '';
+      paint();
+      return;
+    }
     if (b.dataset.lineName) {
       const id = selectedEdge;
       if (!id) return;
@@ -1694,7 +1795,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
         openForm('line-name', cur?.name || '');
         return;
       }
-      if (v !== '__clear') rememberPartName(v);
+      favAsk = '';
       await commit(setEdgeName(doc, id, v === '__clear' ? '' : v));
       return;
     }
@@ -1750,8 +1851,11 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const kind = b.dataset.sym;
     tool = kind;
     const n = (doc.shapes || []).length;
-    const x = 0.16 + (n % 5) * 0.16;
-    const y = 0.22 + Math.floor(n / 5) * 0.2;
+    const labeled = !!LABELED_SYMBOLS[kind];
+    const slots = [[0.18, 0.22], [0.5, 0.22], [0.82, 0.22], [0.34, 0.55], [0.66, 0.55]];
+    const slot = labeled ? slots[(doc.shapes || []).filter((s) => LABELED_KINDS.has(s.kind)).length % slots.length] : null;
+    const x = slot ? slot[0] : 0.16 + (n % 5) * 0.16;
+    const y = slot ? slot[1] : 0.22 + Math.floor(n / 5) * 0.2;
     const jx = 0;
     const jy = 0;
     if (kind === 'arrow') {
@@ -1804,19 +1908,17 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   if (photoBtn) photoBtn.onclick = async () => { hidePhoto = !hidePhoto; await persist(); paint(); };
   el.querySelector('#drawBack').onclick = () => onBack();
   const TOOLS_KEY = 'baudoku-draw-tools';
-  const NAMES_KEY = 'baudoku-line-names';
   const escAttr = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  function recentPartNames() {
-    try {
-      const a = JSON.parse(localStorage.getItem(NAMES_KEY) || '[]');
-      return Array.isArray(a) ? a.map((s) => String(s || '').trim()).filter(Boolean) : [];
-    } catch (e) { return []; }
-  }
-  function rememberPartName(name) {
-    const t = String(name || '').replace(/\s+/g, ' ').trim();
-    if (!t || PART_NAMES.some((p) => p.toLowerCase() === t.toLowerCase())) return;
-    const next = [t, ...recentPartNames().filter((x) => x.toLowerCase() !== t.toLowerCase())].slice(0, 8);
-    try { localStorage.setItem(NAMES_KEY, JSON.stringify(next)); } catch (e) { /* privater Modus */ }
+  function labelChoices(currentRaw, attr) {
+    const current = String(currentRaw || '').trim().toLowerCase();
+    const chip = (label, value) => `<button type="button" ${attr}="${escAttr(value)}" class="${current && current === String(label).trim().toLowerCase() ? 'on' : ''}">${escAttr(label)}</button>`;
+    const favs = readFavorites(localStorage).map((name) => {
+      if (favAsk === name) {
+        return `<span class="fav"><button type="button" data-fav-yes="${escAttr(name)}">Löschen?</button><button type="button" data-fav-no="1">Nein</button></span>`;
+      }
+      return `<span class="fav">${chip(name, name)}<button type="button" class="fav-x" data-fav-del="${escAttr(name)}" aria-label="Favorit ${escAttr(name)} löschen">×</button></span>`;
+    }).join('');
+    return `${LABEL_TEMPLATES.map((l) => chip(l, l)).join('')}${favs}${chip('Eigener Text…', '__custom')}${chip('Name entfernen', '__clear')}`;
   }
   let toolsOpen = true;
   try { toolsOpen = localStorage.getItem(TOOLS_KEY) !== 'closed'; } catch (e) { /* privater Modus */ }

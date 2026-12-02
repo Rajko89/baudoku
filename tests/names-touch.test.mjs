@@ -63,24 +63,32 @@ try {
       }
       const top = (await horizontal())[0];
       await openLine(top);
-      await page.locator('#lineNames [data-line-name="Blende"]').click();
-      await page.waitForFunction(() => window.__baudoku.draw.edgeEnds().some((e) => e.name === 'Blende' && e.label === 'a'));
+      await page.evaluate(() => localStorage.setItem('baudoku-line-names', JSON.stringify(['Altlast'])));
+      await page.locator('#lineNames [data-line-name="Dachrinne"]').click();
+      await page.waitForFunction(() => window.__baudoku.draw.edgeEnds().some((e) => e.name === 'Dachrinne' && e.label === 'a'));
       await page.locator('#lineNames [data-line-name="__clear"]').click();
       await page.waitForFunction(() => window.__baudoku.draw.edgeEnds().every((e) => !e.name));
+      assert.equal(await page.locator('#lineNames [data-line-name="Altlast"]').count(), 0);
+      assert.equal(await page.locator('#lineNames [data-line-name="Blende"]').count(), 0);
       await page.locator('#lineNames [data-line-name="__custom"]').click();
       await page.locator('#drawInput').fill('Kamin-Einfassung');
       await page.locator('#drawForm button[type="submit"]').click();
       await page.waitForFunction(() => window.__baudoku.draw.edgeEnds().some((e) => e.name === 'Kamin-Einfassung'));
-      const stored = await page.evaluate((key) => localStorage.getItem(key), app.key);
-      assert.match(stored, /Kamin-Einfassung/, mark);
-      assert.equal(await page.evaluate((key) => localStorage.getItem(key), app.id === 'haupt' ? 'baudoku2-line-names' : 'baudoku-line-names'), null, mark);
+      assert.equal(await page.evaluate(() => localStorage.getItem('baudoku-label-favorites')), null, mark);
+      await openLine((await horizontal())[0]);
+      await page.locator('#lineNames [data-line-name="__custom"]').click();
+      await page.locator('#drawFavBox').check();
+      await page.locator('#drawForm button[type="submit"]').click();
       await openLine((await horizontal())[0]);
       await page.locator('#lineNames [data-line-name="Kamin-Einfassung"]').waitFor();
+      await page.locator('#lineNames [data-fav-del="Kamin-Einfassung"]').click();
+      await page.locator('[data-fav-yes="Kamin-Einfassung"]').click();
+      await page.locator('#lineNames [data-line-name="Kamin-Einfassung"]').waitFor({ state: 'detached' });
       await page.locator('#lineNames [data-line-name="__clear"]').click();
       const plan = [
-        [horizontal, 0, 'Blende'],
+        [horizontal, 0, 'Wandanschluss'],
         [vertical, 1, 'Dachrinne'],
-        [horizontal, 1, 'Blende'],
+        [horizontal, 1, 'Wandanschluss'],
         [vertical, 0, 'Attika'],
       ];
       const seen = {};
@@ -102,7 +110,7 @@ try {
       const named = await page.evaluate(() => window.__baudoku.draw.edgeEnds());
       for (const e of named) await measure(e, Math.abs(e.y1 - e.y2) < 0.04 ? '8,50' : '4,20');
       const shown = await page.evaluate(() => window.__baudoku.draw.edgeEnds().map((e) => e.measureText).sort());
-      assert.deepEqual(shown, ['Attika 4,20 m', 'Blende 8,50 m', 'Blende 8,50 m', 'Dachrinne 4,20 m'], mark + ' ' + shown.join(' | '));
+      assert.deepEqual(shown, ['Attika 4,20 m', 'Dachrinne 4,20 m', 'Wandanschluss 8,50 m', 'Wandanschluss 8,50 m'], mark + ' ' + shown.join(' | '));
       await page.locator('#draw-line').click();
       await gesture([await at(0.05, 0.08)]);
       await page.locator('#draw-fold').click();
@@ -118,7 +126,7 @@ try {
         await page.locator('.part-sum').waitFor();
         const sum = await page.locator('.part-sum').innerText();
         assert.match(sum, /Zusammenfassung nach Bauteil/);
-        assert.match(sum, /Blende: 8,50 m \+ 8,50 m = 17,00 m/, mark + ' ' + sum);
+        assert.match(sum, /Wandanschluss: 8,50 m \+ 8,50 m = 17,00 m/, mark + ' ' + sum);
         assert.doesNotMatch(sum, /Dachrinne:/);
         assert.doesNotMatch(sum, /m²/);
         if (tag === 'phone' && app.id === 'haupt') {
@@ -136,7 +144,7 @@ try {
           writeFileSync(pdfPath, Buffer.from(bytes));
           const text = execFileSync('pdftotext', ['-layout', pdfPath, '-'], { encoding: 'utf8' });
           assert.match(text, /Zusammenfassung nach Bauteil/);
-          assert.match(text, /Blende: 8,50 m \+ 8,50 m = 17,00 m/);
+          assert.match(text, /Wandanschluss: 8,50 m \+ 8,50 m = 17,00 m/);
           assert.match(text, /Dachrinne/);
           assert.match(text, /Attika/);
           execFileSync('pdftoppm', ['-png', '-r', '120', '-f', '2', '-l', '2', pdfPath, join(art, 'baudoku-namen-pdf')]);
