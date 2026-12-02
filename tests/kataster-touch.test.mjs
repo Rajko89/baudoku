@@ -57,20 +57,19 @@ try {
       await page.locator('#kPreview').screenshot({ path: join(art, 'baudoku-kataster-vorschau-390.png') });
     }
     await page.locator('#kTake').click();
-    await page.locator('#sheetList .t', { hasText: 'mit Maßen' }).waitFor({ timeout: 40000 });
-    await page.locator('#sheetList .t', { hasText: 'blanko' }).waitFor();
+    await page.locator('#sheetList .t', { hasText: 'blanko' }).waitFor({ timeout: 40000 });
+    assert.equal(await page.locator('#sheetList .t', { hasText: 'mit Maßen' }).count(), 0);
+    assert.equal(await page.locator('#sheetList .t').count(), 1);
+    if (tag === '390') {
+      await page.evaluate(() => { const t = document.querySelector('#toast'); if (t) t.style.display = 'none'; });
+      await page.screenshot({ path: join(art, 'baudoku-kataster-ergebnis-390.png') });
+    }
     async function oeffne(text) {
       await page.locator('#sheetList .t', { hasText: text }).click();
       await page.waitForFunction(() => window.__baudoku.draw && document.querySelector('#drawCanvas')?.getBoundingClientRect().height > 80);
       const fold = page.locator('#draw-fold');
       if (await fold.isVisible()) await fold.click();
     }
-    await oeffne('mit Maßen');
-    const masse = await page.evaluate(() => window.__baudoku.draw.edgeEnds().map((e) => e.m).filter((n) => n != null));
-    assert.ok(masse.length > 20, tag + ' ' + masse.length);
-    assert.ok(masse.every((n) => n > 0.2 && n < 80));
-    if (tag === '390') await page.screenshot({ path: join(art, 'baudoku-kataster-masse-390.png') });
-    await page.locator('#drawBack').click();
     await oeffne('blanko');
     const leer = await page.evaluate(() => window.__baudoku.draw.edgeEnds().map((e) => e.m).filter((n) => n != null));
     assert.equal(leer.length, 0);
@@ -92,7 +91,7 @@ try {
       const text = execFileSync('pdftotext', ['-layout', pdfPath, '-'], { encoding: 'utf8' });
       assert.match(text, /Luftbild Gerstenkamp 14/);
       assert.match(text, /dl-de\/zero-2\.0/);
-      assert.match(text, /mit Maßen/);
+      assert.doesNotMatch(text, /mit Maßen/);
       assert.match(text, /blanko/);
       assert.match(text, /Norden ist oben/);
       execFileSync('pdftoppm', ['-png', '-r', '110', pdfPath, join(art, 'baudoku-kataster-pdf')]);

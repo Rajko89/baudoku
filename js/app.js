@@ -13,7 +13,7 @@ import { sketchProposals, importLegacyStrokes, importLegacySketch, legacyStrokes
 import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, luftbildAusschnitt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, QUELLE_KURZ } from './kataster.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.8.0';
+const APP_VERSION = 'baudoku-v1.8.1';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -687,7 +687,7 @@ async function copySketchFlow(pid) {
 async function viewKataster(pid) {
   const project = await db.get('projects', pid); if (!project) return go('#/');
   APP.innerHTML = header('Kataster NRW', { back: `#/p/${pid}?tab=sketches` }) + `<main>
-    <div class="card"><p>Gebäudeumriss aus dem amtlichen Liegenschaftskataster. Es entstehen zwei Skizzen: eine mit Maßen und eine blanko. ${esc(QUELLE_KURZ)}</p>
+    <div class="card"><p>Gebäudeumriss aus dem amtlichen Liegenschaftskataster, ohne Maße. Dazu das Luftbild, wenn es angehakt ist. ${esc(QUELLE_KURZ)}</p>
       <label class="f">Straße<input id="kStr" autocomplete="off" placeholder="Straße"></label>
       <div class="grid2"><label class="f">Hausnr.<input id="kNr" autocomplete="off" inputmode="text" placeholder="14"></label><label class="f">PLZ<input id="kPlz" autocomplete="off" inputmode="numeric" placeholder="33605"></label></div>
       <label class="f">Ort<input id="kOrt" autocomplete="off" placeholder="Ort in NRW"></label>
@@ -699,7 +699,7 @@ async function viewKataster(pid) {
       <p class="small" id="kMsg"></p>
       <div id="kHits"></div>
       <canvas id="kPreview" width="900" height="900" style="width:100%;height:auto;background:#e7eef5;border-radius:12px;margin-top:8px" hidden></canvas>
-      <button class="btn primary block" id="kTake" style="margin-top:8px" disabled>Zwei Skizzen anlegen</button>
+      <button class="btn primary block" id="kTake" style="margin-top:8px" disabled>Skizze anlegen</button>
     </div></main>`;
   const msg = $('#kMsg');
   let treffer = [];
@@ -717,7 +717,7 @@ async function viewKataster(pid) {
       for (const g of umfeld.gebaeude) if (g.oid !== gewaehlt.oid) for (const r of g.rings) extras.push({ ring: r.ring, color: '#8ec8f5', dash: false });
     }
     if ($('#kFlur').checked) for (const f of umfeld.flurstuecke) for (const r of f.rings) extras.push({ ring: r.ring, color: '#9aa5b1', dash: true });
-    const doc = grundrissDokument({ main, holes, extras, measured: true, adresse: adresseText() });
+    const doc = grundrissDokument({ main, holes, extras, measured: false, adresse: adresseText() });
     const ctx = c.getContext('2d');
     ctx.fillStyle = '#e7eef5'; ctx.fillRect(0, 0, c.width, c.height);
     paintDoc(ctx, doc, c.width, c.height, null);
@@ -767,23 +767,17 @@ async function viewKataster(pid) {
     if ($('#kNachbarn').checked) for (const g of umfeld.gebaeude) if (g.oid !== gewaehlt.oid) for (const r of g.rings) extras.push({ ring: r.ring, color: '#8ec8f5', dash: false });
     if ($('#kFlur').checked) for (const f of umfeld.flurstuecke) for (const r of f.rings) extras.push({ ring: r.ring, color: '#9aa5b1', dash: true });
     const adresse = adresseText();
-    const basis = { main, holes, extras, adresse };
-    const mit = grundrissDokument({ ...basis, measured: true });
-    const blank = grundrissDokument({ ...basis, measured: false });
+    const blank = grundrissDokument({ main, holes, extras, adresse, measured: false });
     const quelle = `Liegenschaftskataster NRW (ALKIS). ${QUELLE_KURZ}`;
-    const mk = async (title, doc) => {
-      const sheet = { id: uid(), projectId: pid, created: Date.now(), updated: Date.now(), title, width: 1400, height: 1400, doc, strokes: legacyStrokes(doc), quelle, nord: true };
-      await db.put('sheets', sheet);
-    };
-    await mk(`${adresse} blanko`, blank);
-    await mk(`${adresse} mit Maßen`, mit);
+    const sheet = { id: uid(), projectId: pid, created: Date.now(), updated: Date.now(), title: `${adresse} blanko`, width: 1400, height: 1400, doc: blank, strokes: legacyStrokes(blank), quelle, nord: true };
+    await db.put('sheets', sheet);
     let luftHinweis = '';
     if ($('#kLuft').checked) {
       try { await speichereLuftbild(pid, project, main, adresse, $('#kUmriss').checked); }
       catch (e) { console.error(e); luftHinweis = ' ' + meldung('luftbild'); }
     }
     await touchProject(pid);
-    toast('Zwei Skizzen angelegt.' + luftHinweis);
+    toast('Skizze angelegt.' + luftHinweis);
     go(`#/p/${pid}?tab=sketches`);
   };
 }
