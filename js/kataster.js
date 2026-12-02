@@ -3,8 +3,12 @@ import { emptyDoc, addLine, setMeasure, addText, addShape } from './plan.js';
 
 export const KATASTER_WFS = 'https://www.wfs.nrw.de/geobasis/wfs_nw_alkis_vereinfacht';
 export const DOP_WMS = 'https://www.wms.nrw.de/geobasis/wms_nw_dop';
-export const QUELLE = 'Geobasis NRW, Datenlizenz Deutschland – Zero – Version 2.0 (dl-de/zero-2.0)';
-export const QUELLE_KURZ = 'Quelle: ' + QUELLE;
+export function istQuellenhinweis(text) {
+  return /dl-de\/zero|Geobasis NRW|Datenlizenz Deutschland/i.test(String(text || ''));
+}
+export function ohneQuellenhinweis(text) {
+  return String(text || '').split('\n').filter((line) => line.trim() && !istQuellenhinweis(line)).join('\n').trim();
+}
 
 export function meldung(code) {
   return {
@@ -209,10 +213,9 @@ export function grundrissDokument({ main, holes = [], extras = [], measured = fa
       doc = addLine(doc, { x: a[0], y: a[1] }, { x: b[0], y: b[1] }, { plain: true, quiet: true, color: extra.color, dash: !!extra.dash });
     }
   }
-  doc = addShape(doc, { kind: 'arrow', x: 0.86, y: 0.16, x2: 0.86, y2: 0.045, color: '#111111', text: '' });
+  doc = addShape(doc, { kind: 'arrow', x: 0.86, y: 0.16, x2: 0.86, y2: 0.045, color: '#111111', text: '', north: true });
   doc = addText(doc, 0.9, 0.07, 'N');
-  doc = addText(doc, 0.04, 0.955, 'Quelle: Geobasis NRW · dl-de/zero-2.0');
-  if (adresse) doc = addText(doc, 0.04, 0.9, adresse);
+  if (adresse) doc = addText(doc, 0.04, 0.94, adresse);
   doc.scale = { metersPerNorm: view.metersPerNorm };
   doc.skipFaces = true;
   return doc;

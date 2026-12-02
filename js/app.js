@@ -1,7 +1,7 @@
 // Baudoku – Hauptanwendung (Views, Router)
 import * as db from './db.js';
 import { $, $$, esc, uid, fmtDate, fmtDateTime, fmtNum, fmtCoord, fmtBytes, isoDate, parseNum, toast, modal, confirmDlg, loadImg, canvasToBlob, downloadBlob, shareOrDownload, shareOrDownloadMany, safeName, HEADER_COLORS } from './util.js';
-import { startGeo, stopGeo, getFix, onGeo, geoState, reverseGeocode, processImage, liveCamera } from './media.js';
+import { startGeo, stopGeo, getFix, onGeo, geoState, reverseGeocode, processImage, liveCamera, photoWhen } from './media.js';
 import { readExif } from './exif.js';
 import { emptyMeasure, measureValue, planeSummary } from './geom.js';
 import { mountEditor, rectify, fmtVal } from './measure.js';
@@ -10,12 +10,12 @@ import { exportZip, importFile } from './backup.js';
 import { resyncProjectSketches } from './sketch.js';
 import { mountDraw, paintDoc } from './draw.js';
 import { sketchProposals, importLegacyStrokes, importLegacySketch, legacyStrokes, cloneSketchDoc, partSummary } from './plan.js';
-import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, luftbildAusschnitt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, QUELLE_KURZ } from './kataster.js';
+import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, luftbildAusschnitt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, ohneQuellenhinweis } from './kataster.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.8.2';
+const APP_VERSION = 'baudoku-v1.8.3';
 const APP = $('#app');
-const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, pdfStamped: true, header: 'blue' };
+const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
   const key = HEADER_COLORS[id] ? id : 'blue';
   document.documentElement.dataset.header = key;
@@ -146,11 +146,15 @@ async function addPhoto(pid, blob, source) {
     if (f) { lat = f.lat; lon = f.lon; acc = f.acc; }
     else if (ex?.lat != null) { lat = ex.lat; lon = ex.lon; acc = ex.acc ?? null; }
   }
-  const address = lat != null && s.geocode ? await reverseGeocode(lat, lon) : '';
+  let address = '';
+  if (lat != null && s.geocode) {
+    try { address = await reverseGeocode(lat, lon); } catch { address = ''; }
+  }
+  const capture = source === 'camera' || source === 'live';
   const original = new Blob([blob], { type: blob.type || 'image/jpeg' });
-  const meta = { projectName: project.name, firma: s.stampFirma ? s.firma : '', time, lat, lon, acc, address, source, timeKind };
+  const meta = { projectName: project.name, firma: s.stampFirma ? s.firma : '', time, lat, lon, acc, address, projectAddress: (project.adresse || '').trim(), source, timeKind, showTime: !!s.stampTime && capture, stamp: capture };
   const r = await processImage(original, meta);
-  const rec = { id: uid(), projectId: pid, created: Date.now(), time, timeKind, lat, lon, acc, address, source, caption: '', original, stamped: r.stamped, thumb: r.thumb, width: r.width, height: r.height, measure: emptyMeasure() };
+  const rec = { id: uid(), projectId: pid, created: Date.now(), time, timeKind, lat, lon, acc, address: address || (lat == null ? (project.adresse || '').trim() : ''), source, caption: '', original, stamped: capture ? r.stamped : original, thumb: r.thumb, width: r.width, height: r.height, measure: emptyMeasure() };
   await db.put('photos', rec); await touchProject(pid);
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => { });
   if ((source === 'camera' || source === 'live') && lat == null) toast('Foto mit Datum gespeichert. Ort nicht verfügbar – Standort für diese Seite erlauben.');
@@ -168,7 +172,9 @@ async function addFiles(pid, files, source) {
 async function restamp(ph) {
   const project = await db.get('projects', ph.projectId); const s = await settings();
   if (!ph.address && ph.lat != null && s.geocode) ph.address = await reverseGeocode(ph.lat, ph.lon);
-  const r = await processImage(ph.original, { projectName: project.name, firma: s.stampFirma ? s.firma : '', time: ph.time, lat: ph.lat, lon: ph.lon, acc: ph.acc, address: ph.address, source: ph.source, timeKind: ph.timeKind });
+  const capture = ph.source === 'camera' || ph.source === 'live';
+  const r = await processImage(ph.original, { projectName: project.name, firma: s.stampFirma ? s.firma : '', time: ph.time, lat: ph.lat, lon: ph.lon, acc: ph.acc, address: ph.address, projectAddress: (project.adresse || '').trim(), source: ph.source, timeKind: ph.timeKind, showTime: !!s.stampTime && capture, stamp: capture });
+  if (!capture) { ph.thumb = r.thumb; await db.put('photos', ph); return; }
   ph.stamped = r.stamped; ph.thumb = r.thumb; await db.put('photos', ph);
 }
 
@@ -245,6 +251,7 @@ async function viewProject(pid, tab, q) {
   const reload = () => route();
 
   if (tab === 'photos') {
+    const appSet = await settings();
     startGeo(); cleanup.push(stopGeo);
     fotoAuswahl = false;
     const gewaehlt = new Set();
@@ -257,7 +264,7 @@ async function viewProject(pid, tab, q) {
       </div>` : ''}
       <div class="pgrid">${photos.map((x, i) => {
         const amFoto = notes.filter((n) => n.photoId === x.id).map((n) => n.text).filter(Boolean).join(' · ');
-        return `<div class="shot"><div class="ph" data-nav="#/photo/${x.id}" data-pick="${x.id}" style="background-image:url(${url(x.thumb)})"><span class="tag">${i + 1}</span><span class="pickmark" hidden></span>${x.source === 'sketch' ? '<span class="tag m">Skizze</span>' : ''}${x.measure?.items?.length ? `<span class="tag m">📐 ${x.measure.items.length}</span>` : ''}<div class="cap">${esc(x.caption || fmtDateTime(x.time))}</div></div>${amFoto ? `<div class="photo-note">${esc(amFoto)}</div>` : ''}<button type="button" class="btn block draw-label" data-draw="${x.id}">✎ Zeichnen</button></div>`;
+        return `<div class="shot"><div class="ph" data-nav="#/photo/${x.id}" data-pick="${x.id}" style="background-image:url(${url(x.thumb)})"><span class="tag">${i + 1}</span><span class="pickmark" hidden></span>${x.source === 'sketch' ? '<span class="tag m">Skizze</span>' : ''}${x.measure?.items?.length ? `<span class="tag m">📐 ${x.measure.items.length}</span>` : ''}<div class="cap">${esc(ohneQuellenhinweis(x.caption) || photoWhen(x, appSet))}</div></div>${amFoto ? `<div class="photo-note">${esc(amFoto)}</div>` : ''}<button type="button" class="btn block draw-label" data-draw="${x.id}">✎ Zeichnen</button></div>`;
       }).join('')}</div>
       ${photos.length ? '' : '<div class="empty">Noch keine Fotos.<br>Foto aufnehmen oder aus der Galerie wählen.</div>'}
       <div class="actions-sticky"><button class="btn primary block" id="bCam" style="min-height:64px;font-size:1.1rem">📷 Foto aufnehmen</button>
@@ -321,8 +328,9 @@ async function viewProject(pid, tab, q) {
   }
 
   if (tab === 'notes') {
+    const noteSet = await settings();
     const pre = q.get('photo') || '';
-    const opts = `<option value="">– kein Foto –</option>` + photos.map((x, i) => `<option value="${x.id}" ${x.id === pre ? 'selected' : ''}>Foto ${i + 1}${x.caption ? ': ' + esc(x.caption.slice(0, 40)) : ' · ' + fmtDateTime(x.time)}</option>`).join('');
+    const opts = `<option value="">– kein Foto –</option>` + photos.map((x, i) => `<option value="${x.id}" ${x.id === pre ? 'selected' : ''}>Foto ${i + 1}${x.caption ? ': ' + esc(ohneQuellenhinweis(x.caption).slice(0, 40)) : ' · ' + photoWhen(x, noteSet)}</option>`).join('');
     T.innerHTML = `<div class="card"><textarea class="inp" id="nt" placeholder="Notiz eingeben … (Tipp: Mikrofon der Tastatur zum Diktieren)"></textarea>
       <select class="inp" id="nph" style="margin-top:8px">${opts}</select>
       <button class="btn primary block" id="nsave" style="margin-top:8px">Notiz speichern</button></div>
@@ -498,10 +506,10 @@ async function viewPhoto(id) {
     <div class="grid2" style="margin-top:8px"><button class="btn primary" id="sharePh">Teilen</button><button class="btn" id="dl">Herunterladen</button></div>
     <button class="btn primary block" id="drawOpen" style="margin-top:8px">✎ Zeichnen${ph.markup?.strokes?.length ? ` (${ph.markup.strokes.length})` : ''}</button>
     <div class="row" style="margin:8px 0"><button class="btn sm" data-v="stamped">Mit Stempel</button><button class="btn sm" data-v="original">Original</button></div>
-    <label class="f">Bildbeschreibung<textarea class="inp" id="cap" style="min-height:70px" placeholder="z. B. Kehle Nordseite, Ziegel gebrochen">${esc(ph.caption)}</textarea></label>
+    <label class="f">Bildbeschreibung<textarea class="inp" id="cap" style="min-height:70px" placeholder="z. B. Kehle Nordseite, Ziegel gebrochen">${esc(ohneQuellenhinweis(ph.caption))}</textarea></label>
     <button class="btn primary block" id="bPlane" data-nav="#/measure/${id}?tool=persp" style="min-height:54px">Fläche messen</button>
     <div class="grid2" style="margin-top:8px"><button class="btn primary" data-nav="#/measure/${id}">📐 Aufmaß${items.length ? ` (${items.length})` : ''}</button><button class="btn" data-nav="#/p/${ph.projectId}?tab=notes&photo=${id}">📝 Notiz</button></div>
-    <div class="card" style="margin-top:10px"><div class="kv"><b>Aufnahme</b><span>${fmtDateTime(ph.time, true)}${ph.timeKind === 'import' ? ' (Importzeit)' : ph.timeKind === 'exif' ? ' (Bilddatum)' : ph.source === 'gallery' ? ' (aus Galerie)' : ''}</span>
+    <div class="card" style="margin-top:10px"><div class="kv"><b>Aufnahme</b><span>${photoWhen(ph, await settings(), true)}${ph.timeKind === 'import' ? ' (Importzeit)' : ph.timeKind === 'exif' ? ' (Bilddatum)' : ph.source === 'gallery' ? ' (aus Galerie)' : ''}</span>
       <b>GPS</b><span>${ph.lat != null ? `<a href="https://www.openstreetmap.org/?mlat=${ph.lat}&mlon=${ph.lon}#map=19/${ph.lat}/${ph.lon}" target="_blank" rel="noopener">${fmtCoord(ph.lat, ph.lon)}</a>${ph.acc != null ? ` ±${fmtNum(ph.acc, 0)} m` : ''}` : 'nicht verfügbar'}</span>
       <b>Adresse</b><span>${esc(ph.address || '–')}</span><b>Größe</b><span>${ph.width} × ${ph.height} px</span></div></div>
     ${items.length ? `<div class="card"><b>Messungen</b><div class="mlist">${items.map(it => `<div class="mi"><span class="n">${esc(it.name)}</span><span class="v">${fmtVal(measureValue(ph.measure, it))}</span></div>`).join('')}</div></div>` : ''}
@@ -533,7 +541,7 @@ async function viewMeasure(id, q) {
   const img = await loadImg(ph.original); cleanup.push(() => URL.revokeObjectURL(img._url));
   APP.innerHTML = '<div id="me"></div>';
   const ed = mountEditor($('#me'), {
-    img, measure: ph.measure || emptyMeasure(), title: ph.caption || fmtDateTime(ph.time), startTool: q?.get('tool') || '',
+    img, measure: ph.measure || emptyMeasure(), title: ohneQuellenhinweis(ph.caption) || photoWhen(ph, await settings()), startTool: q?.get('tool') || '',
     onChange: async m => { const cur = await db.get('photos', id); if (!cur) return; cur.measure = m; await db.put('photos', cur); await syncAm(cur); await syncPlane(cur); },
     onToAufmass: async (it, v) => { const cur = await db.get('photos', id); return upsertAm(cur, it, v); },
     onToPlane: async (info) => {
@@ -583,6 +591,8 @@ async function viewSettings() {
     <label class="f">Bearbeiter<input name="bearbeiter" value="${esc(s.bearbeiter)}" placeholder="Leer lassen oder Namen eintragen"></label>
     <label class="chk"><input type="checkbox" name="stampFirma" ${s.stampFirma ? 'checked' : ''}> Firma im Fotostempel</label>
     <label class="chk"><input type="checkbox" name="geocode" ${s.geocode ? 'checked' : ''}> Adresse online ermitteln (OpenStreetMap)</label>
+    <label class="chk"><input type="checkbox" name="stampTime" ${s.stampTime ? 'checked' : ''}> Uhrzeit im Fotostempel</label>
+    <p class="small">Standard aus. Dann erscheint die Uhrzeit weder auf dem Foto noch in der PDF-Angabe der Aufnahme. © OpenStreetMap-Mitwirkende</p>
     <label class="chk"><input type="checkbox" name="pdfStamped" ${s.pdfStamped ? 'checked' : ''}> PDF standardmäßig mit Stempel</label>
     <div class="f">Farbe Kopfleiste<div class="head-colors" id="headColors">${Object.entries(HEADER_COLORS).map(([id, c]) => `<button type="button" data-head="${id}" aria-pressed="${(s.header || 'blue') === id ? 'true' : 'false'}" style="background:${c.bg};color:${c.fg}">${c.name}</button>`).join('')}</div></div>
     <button class="btn primary block" type="submit">Speichern</button></form>
@@ -597,7 +607,7 @@ async function viewSettings() {
   let headerId = HEADER_COLORS[s.header] ? s.header : 'blue';
   const readForm = () => {
     const f = $('#sf');
-    return { firma: f.firma.value.trim(), bearbeiter: f.bearbeiter.value.trim(), stampFirma: f.stampFirma.checked, geocode: f.geocode.checked, pdfStamped: f.pdfStamped.checked, header: headerId };
+    return { firma: f.firma.value.trim(), bearbeiter: f.bearbeiter.value.trim(), stampFirma: f.stampFirma.checked, geocode: f.geocode.checked, stampTime: f.stampTime.checked, pdfStamped: f.pdfStamped.checked, header: headerId };
   };
   const paintSwatches = () => $$('#headColors button').forEach(b => { b.setAttribute('aria-pressed', b.dataset.head === headerId ? 'true' : 'false'); });
   $$('#headColors button').forEach(b => b.onclick = async () => {
@@ -687,7 +697,7 @@ async function copySketchFlow(pid) {
 async function viewKataster(pid) {
   const project = await db.get('projects', pid); if (!project) return go('#/');
   APP.innerHTML = header('Kataster NRW', { back: `#/p/${pid}?tab=sketches` }) + `<main>
-    <div class="card"><p>Gebäudeumriss aus dem amtlichen Liegenschaftskataster, ohne Maße. Dazu das Luftbild, wenn es angehakt ist. ${esc(QUELLE_KURZ)}</p>
+    <div class="card"><p>Gebäudeumriss aus dem amtlichen Liegenschaftskataster, ohne Maße. Dazu das Luftbild, wenn es angehakt ist.</p>
       <label class="f">Straße<input id="kStr" autocomplete="off" placeholder="Straße"></label>
       <div class="grid2"><label class="f">Hausnr.<input id="kNr" autocomplete="off" inputmode="text" placeholder="14"></label><label class="f">PLZ<input id="kPlz" autocomplete="off" inputmode="numeric" placeholder="33605"></label></div>
       <label class="f">Ort<input id="kOrt" autocomplete="off" placeholder="Ort in NRW"></label>
@@ -768,8 +778,7 @@ async function viewKataster(pid) {
     if ($('#kFlur').checked) for (const f of umfeld.flurstuecke) for (const r of f.rings) extras.push({ ring: r.ring, color: '#9aa5b1', dash: true });
     const adresse = adresseText();
     const blank = grundrissDokument({ main, holes, extras, adresse, measured: false });
-    const quelle = `Liegenschaftskataster NRW (ALKIS). ${QUELLE_KURZ}`;
-    const sheet = { id: uid(), projectId: pid, created: Date.now(), updated: Date.now(), title: `${adresse} blanko`, width: 1400, height: 1400, doc: blank, strokes: legacyStrokes(blank), quelle, nord: true };
+    const sheet = { id: uid(), projectId: pid, created: Date.now(), updated: Date.now(), title: `${adresse} blanko`, width: 1400, height: 1400, doc: blank, strokes: legacyStrokes(blank), nord: true };
     await db.put('sheets', sheet);
     let luftHinweis = '';
     if ($('#kLuft').checked) {
@@ -804,9 +813,9 @@ async function speichereLuftbild(pid, project, ring, adresse, umriss) {
   } catch (e) { /* Datum bleibt leer */ }
   const s = await settings();
   const time = flug || Date.now();
-  const r = await processImage(original, { projectName: project.name, firma: s.stampFirma ? s.firma : '', time, lat: null, lon: null, address: adresse, source: 'dop', timeKind: flug ? 'exif' : 'import' });
+  const r = await processImage(original, { projectName: project.name, firma: s.stampFirma ? s.firma : '', time, lat: null, lon: null, address: adresse, source: 'dop', timeKind: flug ? 'exif' : 'import', showTime: false, stamp: true });
   const datum = flug ? fmtDate(flug) : '';
-  const caption = [`Luftbild ${adresse}`, datum ? `Bildflug: ${datum}` : 'Aufnahmedatum nicht angegeben', QUELLE_KURZ].join('\n');
+  const caption = [`Luftbild ${adresse}`, datum ? `Bildflug: ${datum}` : 'Aufnahmedatum nicht angegeben'].join('\n');
   const rec = { id: uid(), projectId: pid, created: Date.now(), time, timeKind: flug ? 'exif' : 'import', lat: null, lon: null, acc: null, address: adresse, source: 'dop', caption, original, stamped: r.stamped, thumb: r.thumb, width: r.width, height: r.height, measure: emptyMeasure() };
   await db.put('photos', rec);
 }

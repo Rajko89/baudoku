@@ -1,5 +1,7 @@
 // PDF-Export (jsPDF, lokal gebündelt)
 import { fmtDate, fmtDateTime, fmtNum, fmtCoord, loadImg, HEADER_COLORS } from './util.js';
+import { photoWhen } from './media.js';
+import { ohneQuellenhinweis, istQuellenhinweis } from './kataster.js';
 import { drawToCanvas } from './media.js';
 import { renderAnnotated, fmtVal } from './measure.js';
 import { measureValue, realMapper, planeSummary, PLANE_HINT, PLANE_ONE } from './geom.js';
@@ -111,9 +113,10 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
     const slotH = (PH - 18 - y) / 2 - 2;
     for (let i = 0; i < photos.length; i++) {
       const p = photos[i]; progress(`Foto ${i + 1}/${photos.length}`);
-      const meta = [`Nr. ${i + 1}`, fmtDateTime(p.time, true), p.lat != null ? `GPS ${fmtCoord(p.lat, p.lon)}${p.acc != null ? ` (±${fmtNum(p.acc, 0)} m)` : ''}` : 'GPS: –', p.address].filter(Boolean).join('  ·  ');
+      const meta = [`Nr. ${i + 1}`, photoWhen(p, settings, true), p.lat != null ? `GPS ${fmtCoord(p.lat, p.lon)}${p.acc != null ? ` (±${fmtNum(p.acc, 0)} m)` : ''}` : 'GPS: –', p.address].filter(Boolean).join('  ·  ');
       doc.setFontSize(9); const metaL = doc.splitTextToSize(meta, CW);
-      doc.setFontSize(10.5); const capL = p.caption ? doc.splitTextToSize(p.caption, CW) : [];
+      const caption = ohneQuellenhinweis(p.caption);
+      doc.setFontSize(10.5); const capL = caption ? doc.splitTextToSize(caption, CW) : [];
       const linked = opts.includeNotes ? notizAmFoto(notes, p.id) : [];
       const markers = [...markerListe(p, photos)].sort((a, b) => (a.n || 0) - (b.n || 0));
       doc.setFontSize(10);
@@ -204,7 +207,8 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
       const maxH = 220;
       let w = CW, h = w * c.height / c.width; if (h > maxH) { h = maxH; w = h * c.width / c.height; }
       doc.addImage(data, 'JPEG', M + (CW - w) / 2, y, w, h); y += h + 4;
-      txt(sh.quelle || 'Freie Skizze, leeres Blatt.', 8.5, 'italic', GREY);
+      if (sh.quelle && !istQuellenhinweis(sh.quelle)) txt(sh.quelle, 8.5, 'italic', GREY);
+      else if (!sh.nord) txt('Freie Skizze, leeres Blatt.', 8.5, 'italic', GREY);
       if (sh.nord) txt('Norden ist oben.', 8.5, 'italic', GREY);
       if (!drawn.skipFaces) for (const cyc of findCycles(drawn)) {
         const ev = evaluateCycle(drawn, cyc.nodes);

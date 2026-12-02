@@ -1,6 +1,7 @@
 // Ein Editor für Foto, leeres Blatt und vorhandene Flächenskizzen.
 import * as db from './db.js';
 import { parseNum, canvasToBlob, uid, modal } from './util.js';
+import { istQuellenhinweis } from './kataster.js';
 import { emptyMeasure } from './geom.js';
 import {
   emptyDoc, addLine, addStroke, addText, editText, moveText, deleteText, setMeasure, setEdgeStyle, toggleRight, setParallel,
@@ -358,7 +359,7 @@ function paintLabeled(ctx, s, x, y, r, selected, z = 1) {
   ctx.restore();
 }
 function legendItems(doc) {
-  const shapes = doc?.shapes || [];
+  const shapes = (doc?.shapes || []).filter((s) => !s.north);
   return LEGEND_ORDER.filter((kind) => shapes.some((s) => s.kind === kind)).map((kind) => {
     const own = shapes.filter((s) => s.kind === kind);
     const spec = LABELED_SYMBOLS[kind];
@@ -473,7 +474,7 @@ export function paintDoc(ctx, doc, w, h, selected) {
       ctx.fillText('∟', n.x * w + 8, n.y * h - 8);
     }
   }
-  for (const t of doc.texts || []) paintText(ctx, t.x * w, t.y * h, t.text, t.ang || 0, Math.max(16, w / 36));
+  for (const t of doc.texts || []) if (!istQuellenhinweis(t.text)) paintText(ctx, t.x * w, t.y * h, t.text, t.ang || 0, Math.max(16, w / 36));
   const zDoc = Math.max(1, w / 700);
   for (const d of doc.dims || []) paintDimLine(ctx, d.x1 * w, d.y1 * h, d.x2 * w, d.y2 * h, dimCaption(d), selected === d.id, zDoc);
   for (const m of doc.markers || []) paintMarkerDot(ctx, m.x * w, m.y * h, m.n, selected === m.id, zDoc);
@@ -1046,7 +1047,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       }
     }
     for (const t of d.texts || []) {
-      paintText(ctx2, X(t.x), Y(t.y), t.text, t.ang || 0, 18 * z);
+      if (!istQuellenhinweis(t.text)) paintText(ctx2, X(t.x), Y(t.y), t.text, t.ang || 0, 18 * z);
       if (t.id === selectedText) {
         const g = textGripNorm(t);
         ctx2.beginPath();

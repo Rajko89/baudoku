@@ -10,14 +10,17 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { stampLines } from '../js/media.js';
 
-const lines = stampLines({ projectName: 'Dach', time: Date.parse('2026-11-19T10:15:00'), timeKind: 'capture', lat: null });
-assert.match(lines.map((l) => l.t).join('\n'), /Aufnahme:/);
-assert.match(lines.map((l) => l.t).join('\n'), /Ort nicht verfügbar/);
+const lines = stampLines({ projectName: 'Dach', time: Date.parse('2026-11-19T10:15:00'), showTime: false, lat: null });
+const stampText = lines.map((l) => l.t).join('\n');
+assert.match(stampText, /19\.11\.2026/);
+assert.doesNotMatch(stampText, /10:15/);
+assert.match(stampText, /Ort nicht verfügbar/);
+const timed = stampLines({ projectName: 'Dach', time: Date.parse('2026-11-19T10:15:00'), showTime: true, lat: null }).map((l) => l.t).join('\n');
+assert.match(timed, /19\.11\.2026 10:15/);
 const placed = stampLines({ projectName: 'Dach', time: Date.now(), lat: 51.35, lon: 8.28, acc: 12, address: 'Testweg 1, 59872 Teststadt' }).map((l) => l.t).join('\n');
 assert.match(placed, /Ort: Testweg 1/);
-const imported = stampLines({ projectName: 'Dach', time: Date.now(), timeKind: 'import', lat: null }).map((l) => l.t).join('\n');
-assert.match(imported, /Importzeit/);
-assert.match(imported, /Ort nicht verfügbar/);
+const fallback = stampLines({ projectName: 'Dach', time: Date.now(), projectAddress: 'Musterstraße 2, 33605 Bielefeld' }).map((l) => l.t).join('\n');
+assert.match(fallback, /Musterstraße 2/);
 
 function png(w, h) {
   const raw = [];
@@ -107,7 +110,25 @@ try {
   assert.equal(shot.timeKind, 'capture');
   await page.locator('.ph').click();
   await page.waitForSelector('.photo-full');
-  await page.screenshot({ path: join(art, 'baudoku-stempel.png') });
+  const aufnahme = await page.locator('.kv span').first().innerText();
+  assert.match(aufnahme, /\d{2}\.\d{2}\.\d{4}/);
+  assert.doesNotMatch(aufnahme, /\d{2}:\d{2}/);
+  await page.screenshot({ path: join(art, 'baudoku-stempel-ohne-uhr.png') });
+  const photoUrl = page.url();
+  await page.goto(base + '#/settings');
+  await page.locator('input[name="stampTime"]').waitFor();
+  await page.screenshot({ path: join(art, 'baudoku-einstellung-uhrzeit.png') });
+  await page.locator('input[name="stampTime"]').check();
+  await page.locator('#sf button[type="submit"]').click();
+  await page.goto(photoUrl);
+  await page.locator('#reSt').click();
+  await page.waitForFunction(() => /Stempel aktualisiert/.test(document.body.innerText));
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: join(art, 'baudoku-stempel-mit-uhr.png') });
+  await page.goto(base + '#/settings');
+  await page.locator('input[name="stampTime"]').uncheck();
+  await page.locator('#sf button[type="submit"]').click();
+  await page.goto(photoUrl);
   await page.locator('.hdr button[aria-label="Zurück"]').click();
   await page.locator('button[data-tab="export"]').click();
   await page.locator('#mkPdf').click();
@@ -133,7 +154,41 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   assert.ok(gal.kinds?.some((k) => k.startsWith('gallery:import') || k.startsWith('gallery:exif')), JSON.stringify({ gal, errors }));
+  const galleryPlain = await page.evaluate(async () => {
+    const list = await window.__baudoku.db.all('photos');
+    const ph = list.find((p) => p.source === 'gallery');
+    const a = new Uint8Array(await ph.original.arrayBuffer());
+    const b = new Uint8Array(await ph.stamped.arrayBuffer());
+    return a.length === b.length && a.every((x, i) => x === b[i]);
+  });
+  assert.equal(galleryPlain, true);
   await context.close();
+
+  const wide = await browser.newContext({ viewport: { width: 820, height: 1180 }, locale: 'de-DE', geolocation: { latitude: 51.35, longitude: 8.28 }, permissions: ['geolocation'] });
+  const tablet = await wide.newPage();
+  await tablet.route('**/nominatim.openstreetmap.org/**', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ address: { road: 'Testweg', house_number: '1', postcode: '59872', town: 'Teststadt' } }) }));
+  await tablet.goto(base);
+  await tablet.locator('button', { hasText: 'Neues Projekt' }).click();
+  await tablet.locator('input[name="name"]').fill('Stempel Tablet');
+  await tablet.locator('#pf button[type="submit"]').click();
+  await tablet.waitForSelector('#bCam');
+  await tablet.locator('#in-camera').setInputFiles(pngPath);
+  await tablet.waitForFunction(() => /gespeichert/.test(document.body.innerText));
+  const wideShot = await tablet.evaluate(async () => {
+    const list = await window.__baudoku.db.all('photos');
+    const ph = list[list.length - 1];
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(ph.stamped); });
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+    const bot = g.getImageData(Math.floor(c.width / 2), c.height - 4, 1, 1).data;
+    const bytes = new Uint8Array(await ph.stamped.arrayBuffer());
+    const ascii = new TextDecoder('latin1').decode(bytes);
+    return { dark: bot[0] < 150, address: ph.address, exif: ascii.includes('Exif') || ascii.includes('DateTime') };
+  });
+  assert.equal(wideShot.dark, true);
+  assert.match(wideShot.address, /Testweg/);
+  assert.equal(wideShot.exif, false);
+  await wide.close();
 
   const denied = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
   await denied.addInitScript(() => {

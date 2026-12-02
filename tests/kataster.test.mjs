@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lagePasst, parseFeatures, grundrissDokument, meldung, parseFlugdatum, bboxOf, QUELLE } from '../js/kataster.js';
+import { lagePasst, parseFeatures, grundrissDokument, meldung, parseFlugdatum, bboxOf, istQuellenhinweis } from '../js/kataster.js';
 import { suggestMeters } from '../js/plan.js';
 
 test('Hausnummer in einer Reihe und nicht die Nachbarstraße', () => {
@@ -30,7 +30,8 @@ test('Quadrat bekommt echte Meter und einen Maßstab', () => {
   const vorschlag = suggestMeters(gemessen, a.x, a.y, b.x, b.y);
   assert.ok(Math.abs(vorschlag - 10) < 0.05, vorschlag);
   assert.match(gemessen.texts.map((t) => t.text).join(' '), /N/);
-  assert.match(QUELLE, /dl-de\/zero-2\.0/);
+  assert.match(gemessen.texts.map((t) => t.text).join(' '), /Testweg 1/);
+  assert.equal(gemessen.texts.some((t) => istQuellenhinweis(t.text)), false);
   assert.equal(meldung('ausserhalb').includes('Nordrhein-Westfalen'), true);
   assert.equal(parseFlugdatum("Bildflugdatum = '29.04.2026'"), Date.UTC(2026, 3, 29, 10, 0, 0));
   const box = bboxOf([ring]);

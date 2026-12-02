@@ -90,7 +90,9 @@ try {
       writeFileSync(pdfPath, Buffer.from(bytes));
       const text = execFileSync('pdftotext', ['-layout', pdfPath, '-'], { encoding: 'utf8' });
       assert.match(text, /Luftbild Gerstenkamp 14/);
-      assert.match(text, /dl-de\/zero-2\.0/);
+      assert.match(text, /Gerstenkamp 14, 33605 Bielefeld/);
+      assert.doesNotMatch(text, /dl-de\/zero/);
+      assert.doesNotMatch(text, /Geobasis NRW/);
       assert.doesNotMatch(text, /mit Maßen/);
       assert.match(text, /blanko/);
       assert.match(text, /Norden ist oben/);

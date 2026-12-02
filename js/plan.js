@@ -613,6 +613,7 @@ export function addShape(doc, shape) {
     row.x2 = +shape.x2;
     row.y2 = +shape.y2;
     row.text = String(shape.text || '');
+    if (shape.north) row.north = true;
   } else if (extra) {
     row.d = shape.d || 0.08;
     row.symbol = true;

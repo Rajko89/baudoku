@@ -1,5 +1,5 @@
 // GPS, Reverse-Geocoding, Zeit-/Ortsstempel, Live-Kamera
-import { fmtDateTime, fmtCoord, fmtNum, loadImg, canvasToBlob, esc, toast } from './util.js';
+import { fmtDate, fmtTime, fmtDateTime, fmtCoord, fmtNum, loadImg, canvasToBlob, esc, toast } from './util.js';
 
 /* ---------- GPS ---------- */
 let last = null, watchId = null, lastErr = '';
@@ -51,13 +51,24 @@ export function drawToCanvas(img, max) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const ctx = c.getContext('2d'); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(img, 0, 0, w, h); return c;
 }
+export function captureHidesTime(photo, settings) {
+  if (photo?.source === 'dop') return true;
+  return (photo?.source === 'camera' || photo?.source === 'live') && !settings?.stampTime;
+}
+export function photoWhen(photo, settings, seconds = false) {
+  if (photo?.time == null || photo.time === '') return '';
+  if (captureHidesTime(photo, settings)) return fmtDate(photo.time);
+  return seconds ? fmtDateTime(photo.time, true) : fmtDateTime(photo.time);
+}
 export function stampLines(meta) {
   const lines = [];
-  lines.push({ t: [meta.projectName, meta.firma].filter(Boolean).join('  ·  '), bold: true });
-  const kind = meta.timeKind === 'import' ? ' (Importzeit)' : meta.timeKind === 'exif' ? ' (Bilddatum)' : '';
-  lines.push({ t: 'Aufnahme: ' + fmtDateTime(meta.time, true) + kind });
+  const head = [meta.projectName, meta.firma].filter(Boolean).join('  ·  ');
+  if (head) lines.push({ t: head, bold: true });
+  const date = fmtDate(meta.time);
+  lines.push({ t: meta.showTime ? `${date} ${fmtTime(meta.time)}` : date });
   if (meta.address) lines.push({ t: 'Ort: ' + meta.address });
   else if (meta.lat != null) lines.push({ t: 'Ort: ' + fmtCoord(meta.lat, meta.lon) + (meta.acc != null ? `  (±${fmtNum(meta.acc, 0)} m)` : '') });
+  else if (meta.projectAddress) lines.push({ t: 'Ort: ' + meta.projectAddress });
   else lines.push({ t: 'Ort nicht verfügbar' });
   return lines;
 }
@@ -85,7 +96,7 @@ export async function processImage(originalBlob, meta) {
   const img = await loadImg(originalBlob);
   try {
     const c = drawToCanvas(img, 2560);
-    drawStamp(c.getContext('2d'), c.width, c.height, meta);
+    if (meta.stamp !== false) drawStamp(c.getContext('2d'), c.width, c.height, meta);
     const stamped = await canvasToBlob(c, 'image/jpeg', 0.86);
     const t = drawToCanvas(c, 480);
     const thumb = await canvasToBlob(t, 'image/jpeg', 0.75);
