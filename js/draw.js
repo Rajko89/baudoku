@@ -7,7 +7,7 @@ import {
   emptyDoc, addLine, addStroke, addText, editText, moveText, deleteText, setMeasure, setEdgeStyle, toggleRight, setParallel,
   snapTarget, importLegacyStrokes, importLegacySketch, legacyStrokes,
   nodeById, edgeById, fmtNum, evaluateFaces, faceEvalAt, angleSnap, rightAtJoin, moveNode, moveEdge, setFaceOffset, suggestMeters, splitEdgeAtMany, parseSplitInput,
-  constrainEndpoint, placeEndpoint, deleteEdge, splitEdgeAt, moveSplitPoint, isSplitNode, setEdgeName, edgeTitle, namedMeasure, addShape, patchShape, deleteShape, deleteStroke, symbolBox, fitSymbols, arrowSpan, uprightAngle, snapAngle, arrowLabelPlace,
+  constrainEndpoint, placeEndpoint, deleteEdge, deleteConnected, connectedEdgeIds, splitEdgeAt, moveSplitPoint, isSplitNode, setEdgeName, edgeTitle, namedMeasure, addShape, patchShape, deleteShape, deleteStroke, symbolBox, fitSymbols, arrowSpan, uprightAngle, snapAngle, arrowLabelPlace,
   addDim, patchDim, deleteDim, setScaleFromDim, addMarker, patchMarker, deleteMarker,
 } from './plan.js';
 
@@ -536,6 +536,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   const symbolsResized = doc !== rawDoc;
   let hidePhoto = blank || !!photo?.markup?.hidePhoto;
   let tool = 'line';
+  let eraseRun = false;
   let pen = doc.pen || { width: 0.012, color: '#111111' };
   let lineColor = '#111111';
   let lineDash = false;
@@ -614,6 +615,11 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <input id="splitInput" autocomplete="off" inputmode="decimal" placeholder="2,50 + 3,10 + Rest">
       <button type="submit" id="split-apply">Übernehmen</button>
     </form>
+    <div id="lineDelete" hidden>
+      <button type="button" id="btn-erase-one">Linie löschen</button>
+      <button type="button" id="btn-erase-run" aria-pressed="false">Radierer</button>
+      <button type="button" id="btn-erase-part" hidden>Gebäudeteil löschen</button>
+    </div>
     <div id="drawCtx"></div>
     <div id="drawDock">
     <div class="draw-history">
@@ -628,6 +634,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     <div class="draw-tools">
       <button type="button" id="draw-pen"><span>✎</span>Stift</button>
       <button type="button" id="draw-line" class="on"><span>／</span>Linie</button>
+      <button type="button" id="draw-erase" aria-label="Linie löschen"><span>⌫</span>Linie löschen</button>
       <button type="button" id="draw-free"><span>∿</span>Freie Linie</button>
       <button type="button" id="draw-edit"><span>✥</span>Bearbeiten</button>
       <button type="button" id="draw-rect"><span>▢</span>Quadrat</button>
@@ -831,7 +838,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const zoomBtn = el.querySelector('#drawZoom');
     if (zoomBtn) zoomBtn.hidden = Math.abs(userZoom - 1) < 0.02;
     if (photoBtn) { photoBtn.querySelector('b').textContent = hidePhoto ? 'Foto an' : 'Foto aus'; photoBtn.classList.toggle('on', hidePhoto); }
-    ['pen', 'line', 'free', 'edit', 'text', 'measure', 'area', 'rect', 'circle', 'arrow', 'dim', 'marker'].forEach((t) => el.querySelector('#draw-' + t).classList.toggle('on', tool === t));
+    ['pen', 'line', 'erase', 'free', 'edit', 'text', 'measure', 'area', 'rect', 'circle', 'arrow', 'dim', 'marker'].forEach((t) => el.querySelector('#draw-' + t).classList.toggle('on', tool === t));
     el.querySelector('#draw-symbols').classList.toggle('on', symbolsOpen);
     const symbolBar = el.querySelector('#symbolBar');
     if (symbolBar) {
@@ -915,6 +922,18 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     }
     const splitForm = el.querySelector('#splitForm');
     if (splitForm && !split) splitForm.hidden = true;
+    const lineDelete = el.querySelector('#lineDelete');
+    if (lineDelete) {
+      const part = el.querySelector('#btn-erase-part');
+      const one = el.querySelector('#btn-erase-one');
+      const run = el.querySelector('#btn-erase-run');
+      const ids = selectedEdge ? connectedEdgeIds(doc, selectedEdge) : [];
+      const showPart = ids.length > 1 && ids.length < (doc.edges || []).length;
+      lineDelete.hidden = !selectedEdge && tool !== 'erase';
+      if (one) one.disabled = !(selectedEdge || selectedStroke);
+      if (run) { run.classList.toggle('on', eraseRun); run.setAttribute('aria-pressed', eraseRun ? 'true' : 'false'); }
+      if (part) part.hidden = !showPart;
+    }
     const delShape = el.querySelector('#btn-del-shape');
     if (delShape) delShape.onclick = async () => {
       const id = selectedShape;
@@ -954,6 +973,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       ctx2.strokeStyle = look.color;
       ctx2.lineWidth = lw;
       ctx2.stroke();
+      if (sel === e.id && tool === 'erase') { ctx2.strokeStyle = '#e03131'; ctx2.lineWidth = 6 * z; ctx2.setLineDash([]); ctx2.stroke(); }
       ctx2.setLineDash([]);
       const mx = (X(a.x) + X(b.x)) / 2, my = (Y(a.y) + Y(b.y)) / 2;
       const ang = readable(Math.atan2(Y(b.y) - Y(a.y), X(b.x) - X(a.x)));
@@ -1129,8 +1149,8 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     }
     return null;
   }
-  function hitEdge(p) {
-    let best = null, bd = px(28);
+  function hitEdge(p, reach = 28) {
+    let best = null, bd = px(reach);
     for (const e of doc.edges) {
       const a = nodeById(doc, e.a), b = nodeById(doc, e.b);
       if (!a || !b) continue;
@@ -1557,6 +1577,20 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       return;
     }
     down = { x: ev.clientX, y: ev.clientY, line: hitEdge(p), shape: hitShape(p), text: hitText(p) };
+    if (tool === 'erase') {
+      const e = hitEdge(p, 48);
+      const stroke = e ? null : hitStroke(p);
+      active = { tool: 'erase', hit: e?.id || stroke?.id || null, kind: e ? 'edge' : stroke ? 'stroke' : null, x0: p[0], y0: p[1], raw: [p[0], p[1]] };
+      selectedEdge = e?.id || null;
+      selectedStroke = stroke?.id || null;
+      selectedShape = null;
+      selectedText = null;
+      selectedNode = null;
+      detail = null;
+      if (!e && !stroke) msg = eraseRun ? 'Keine Linie an dieser Stelle.' : 'Linie antippen, dann den roten Knopf.';
+      paint();
+      return;
+    }
     const t = hitText(p);
     const shapeHit = hitShape(p);
     const grabShape = (s) => {
@@ -1731,6 +1765,8 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       active.raw = [p[0], p[1]];
       if (cssDist(active.x0, active.y0, p[0], p[1]) > 12) beginLengthDrag(active, bestEdge(active.grab, p, Math.PI));
       if (active.tool === 'dragend') updateLengthDrag(active, p);
+    } else if (active.tool === 'erase') {
+      active.raw = [p[0], p[1]];
     } else if (active.tool === 'line' || active.tool === 'free') {
       active.raw = [p[0], p[1]];
       if (!active.decided && active.grab && cssDist(active.x0, active.y0, p[0], p[1]) > 12) {
@@ -1867,6 +1903,23 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
         selectedEdge = act.hitEdge || doc.edges.find((e) => e.a === act.grab.id || e.b === act.grab.id)?.id || null;
         paint();
       }
+    } else if (act.tool === 'erase') {
+      const moved = cssDist(act.x0, act.y0, act.raw?.[0] ?? act.x0, act.raw?.[1] ?? act.y0) > 14;
+      if (!moved && eraseRun && act.hit) {
+        if (act.kind === 'stroke') {
+          selectedStroke = null;
+          await commit(deleteStroke(doc, act.hit));
+          msg = 'Linie gelöscht. Weitere antippen oder Rückgängig.';
+          paint();
+        } else if (edgeById(doc, act.hit)) {
+          selectedEdge = null;
+          detail = null;
+          await commit(deleteEdge(doc, act.hit));
+          await refreshArea();
+          msg = 'Linie gelöscht. Weitere antippen oder Rückgängig.';
+          paint();
+        } else paint();
+      } else paint();
     } else if (act.tool === 'line' || act.tool === 'free') {
       const moved = cssDist(act.x0, act.y0, act.raw[0], act.raw[1]) > 12;
       if (!moved) {
@@ -1989,7 +2042,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const tap = !down || movedPx <= 14;
     const placing = tool === 'rect' || tool === 'circle' || tool === 'arrow' || tool === 'dim' || tool === 'marker' || isStamp(tool);
     const doubleShape = !down || tool === 'pen' || tool === 'measure' ? null : down.shape;
-    if (!split && tap && !(placing && !doubleShape) && Date.now() - lastTapAt < 360 && Math.hypot(ev.clientX - lastTapX, ev.clientY - lastTapY) < 32) {
+    if (tool !== 'erase' && !split && tap && !(placing && !doubleShape) && Date.now() - lastTapAt < 360 && Math.hypot(ev.clientX - lastTapX, ev.clientY - lastTapY) < 32) {
       const textHit = !down || tool === 'measure' || placing ? null : down.text;
       const shapeHit = doubleShape;
       const lineHit = down && !placing && tool !== 'text' ? down.line : null;
@@ -2107,6 +2160,11 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   });
   el.querySelector('#draw-pen').onclick = () => { tool = 'pen'; paint(); };
   el.querySelector('#draw-line').onclick = () => { tool = 'line'; lineDash = false; paint(); };
+  el.querySelector('#draw-erase').onclick = () => {
+    tool = 'erase';
+    msg = eraseRun ? 'Radierer an: jede angetippte Linie wird gelöscht.' : 'Linie antippen. Der rote Knopf löscht die Auswahl.';
+    paint();
+  };
   el.querySelector('#draw-free').onclick = () => { tool = 'free'; lineDash = true; paint(); };
   el.querySelector('#draw-edit').onclick = () => { tool = 'edit'; paint(); };
   el.querySelector('#draw-rect').onclick = () => { tool = 'rect'; paint(); };
@@ -2257,9 +2315,37 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     if (selectedStroke) { const id = selectedStroke; selectedStroke = null; await commit(deleteStroke(doc, id)); return; }
     if (selectedText) { const id = selectedText; selectedText = null; detail = null; await commit(deleteText(doc, id)); return; }
     if (selectedShape) { const id = selectedShape; selectedShape = null; detail = null; await commit(deleteShape(doc, id)); return; }
-    if (selectedEdge) { const id = selectedEdge; selectedEdge = null; detail = null; selectedNode = null; await commit(deleteEdge(doc, id)); await refreshArea(); }
+    if (selectedEdge) {
+      const id = selectedEdge;
+      selectedEdge = null;
+      detail = null;
+      selectedNode = null;
+      await commit(deleteEdge(doc, id));
+      await refreshArea();
+      msg = 'Linie gelöscht. Rückgängig stellt sie wieder her.';
+      paint();
+    }
   }
   el.querySelector('#draw-delete').onclick = () => loescheAuswahl();
+  el.querySelector('#btn-erase-one').onclick = () => loescheAuswahl();
+  el.querySelector('#btn-erase-run').onclick = () => {
+    eraseRun = !eraseRun;
+    tool = 'erase';
+    msg = eraseRun ? 'Radierer an: jede angetippte Linie wird gelöscht. Rückgängig stellt sie einzeln wieder her.' : 'Radierer aus. Linie antippen, dann den roten Knopf.';
+    paint();
+  };
+  el.querySelector('#btn-erase-part').onclick = async () => {
+    const id = selectedEdge;
+    if (!id) return;
+    const next = deleteConnected(doc, id);
+    if (next === doc) { msg = 'Das ist der einzige zusammenhängende Zug. Einzelne Linien löschen.'; paint(); return; }
+    selectedEdge = null;
+    detail = null;
+    selectedNode = null;
+    msg = 'Gebäudeteil gelöscht. Rückgängig stellt ihn wieder her.';
+    await commit(next);
+    await refreshArea();
+  };
   el.querySelector('#draw-snap').onclick = () => {
     snapOn = !snapOn;
     try { localStorage.setItem('baudoku-snap', snapOn ? '1' : '0'); } catch { /* bleibt für diese Sitzung */ }

@@ -179,6 +179,12 @@ body:has(.me) .toast{top:calc(130px + var(--safe-t));bottom:auto}
 #splitBar .split-x{min-width:48px;background:#c92a2a;color:#fff}
 #splitPoints{display:flex;flex-wrap:wrap;gap:6px;width:100%}
 #splitForm input{flex:1;min-width:0;min-height:48px;border:0;border-radius:12px;padding:0 10px;font-size:1rem}
+#lineDelete{display:flex;gap:8px;padding:8px;background:#3b1212}
+#lineDelete[hidden]{display:none!important}
+#lineDelete button{flex:1;min-height:56px;border:0;border-radius:14px;background:#e03131;color:#fff;font-weight:800;font-size:1.05rem}
+#lineDelete button.on{background:#862e2e;outline:3px solid #fff}
+#lineDelete button:disabled{opacity:.45}
+#draw-erase{font-size:.78rem;line-height:1.05;text-align:center;white-space:normal}
 #drawCtx{display:flex;flex-wrap:wrap;gap:6px;padding:0 8px 6px;background:#1f2933}
 #drawCtx:empty{display:none}
 #drawCtx .btn{flex:1;min-height:48px;background:#fff;color:#1f2933}

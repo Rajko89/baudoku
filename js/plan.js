@@ -1081,6 +1081,34 @@ export function placeEndpoint(doc, nodeId, pos) {
   }
   return moveNode(doc, nodeId, pos.x, pos.y);
 }
+export function connectedEdgeIds(doc, edgeId) {
+  const start = edgeById(doc, edgeId);
+  if (!start) return [];
+  const seen = new Set([start.id]);
+  const nodes = new Set([start.a, start.b]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const e of doc.edges || []) {
+      if (seen.has(e.id)) continue;
+      if (nodes.has(e.a) || nodes.has(e.b)) {
+        seen.add(e.id);
+        nodes.add(e.a);
+        nodes.add(e.b);
+        grew = true;
+      }
+    }
+  }
+  return [...seen];
+}
+export function deleteConnected(doc, edgeId) {
+  const ids = connectedEdgeIds(doc, edgeId);
+  const all = (doc.edges || []).length;
+  if (!ids.length || ids.length === all) return doc;
+  let d = doc;
+  for (const id of ids) d = deleteEdge(d, id);
+  return d;
+}
 export function deleteEdge(doc, edgeId) {
   const d = clone(doc);
   if (!edgeById(d, edgeId)) return d;
