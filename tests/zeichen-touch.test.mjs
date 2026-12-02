@@ -132,11 +132,14 @@ try {
     await page.waitForFunction(() => window.__baudoku.draw.dims().some((d) => d.approx && String(d.text).startsWith('ca. ')));
     await page.locator('#draw-symbols').click();
     await page.locator('#symbolBar').waitFor({ state: 'visible' });
-    for (const name of ['Schaden', 'Undicht', 'Wasserlauf', 'Dachrinne', 'Durchdringung']) {
+    for (const name of ['Schaden', 'Wasserlauf', 'Dachrinne']) {
+      assert.equal(await page.locator('#symbolBar button', { hasText: name }).count(), 0, name);
+    }
+    for (const name of ['Undicht', 'Durchdringung']) {
       await page.locator('#symbolBar button', { hasText: name }).click();
     }
     const arten = await page.evaluate(() => window.__baudoku.draw.shapes().map((s) => s.kind));
-    for (const kind of ['damage', 'leak', 'water', 'gutter', 'penetration']) assert.ok(arten.includes(kind), kind);
+    for (const kind of ['leak', 'penetration']) assert.ok(arten.includes(kind), kind);
     await page.locator('#symbolBar').evaluate((el) => { el.scrollLeft = 0; });
     await page.screenshot({ path: join(art, `baudoku-symbole-${tag}.png`) });
     await page.locator('#draw-marker').click();

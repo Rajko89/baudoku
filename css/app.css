@@ -168,6 +168,10 @@ body:has(.me) .toast{top:calc(130px + var(--safe-t));bottom:auto}
 #drawForm[hidden]{display:none!important}
 #drawForm input,#drawForm select{min-height:48px;font-size:1.05rem;border-radius:10px;border:0;padding:0 8px}
 #drawForm input{flex:1;min-width:0}
+.symbol-size{display:flex;gap:8px;align-items:center;padding:6px 8px;background:#24303a}
+.symbol-size[hidden]{display:none!important}
+.symbol-size button{min-width:48px;min-height:48px;border:0;border-radius:12px;background:#fff;color:#1f2933;font-size:1.6rem;font-weight:700}
+.symbol-size input{flex:1;height:44px}
 #drawCtx{display:flex;flex-wrap:wrap;gap:6px;padding:0 8px 6px;background:#1f2933}
 #drawCtx:empty{display:none}
 #drawCtx .btn{flex:1;min-height:48px;background:#fff;color:#1f2933}

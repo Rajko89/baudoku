@@ -70,17 +70,23 @@ export const LINE_COLORS = [
 const ICON_KINDS = new Set(['damage', 'leak', 'water', 'gutter', 'penetration', 'mark']);
 export const LABELED_SYMBOLS = {
   gully: { label: 'Gully', shape: 'circle' },
-  luefter: { label: 'Lüfter', shape: 'circle' },
-  kamin: { label: 'Kamin', shape: 'rect' },
-  lichtkuppel: { label: 'Lichtkuppel', shape: 'rect' },
+  luefter: { label: 'Lüfter', shape: 'circle', color: '#e03131', mark: 'slash', d: 0.048 },
+  sekurant: { label: 'Sekurant', shape: 'circle', color: '#2b8a3e' },
+  kamin: { label: 'Kamin', shape: 'rect', mark: 'K' },
+  lichtkuppel: { label: 'Lichtkuppel', shape: 'rect', mark: 'LK' },
   fenster: { label: 'Fenster', shape: 'rect' },
 };
+export function clampSymbolSize(d) {
+  const n = +d;
+  if (!isFinite(n)) return 0.075;
+  return Math.round(Math.min(0.22, Math.max(0.035, n)) * 1000) / 1000;
+}
 const LABELED_KINDS = new Set(Object.keys(LABELED_SYMBOLS));
 function isStamp(kind) { return ICON_KINDS.has(kind) || LABELED_KINDS.has(kind); }
 const SYMBOL_BUTTONS = [
-  ['arrow', 'Pfeil'], ['mark', 'Kreis'], ['damage', 'Schaden'], ['leak', 'Undicht'],
-  ['water', 'Wasserlauf'], ['gutter', 'Dachrinne'], ['penetration', 'Durchdringung'],
-  ['gully', 'Gully'], ['luefter', 'Lüfter'], ['kamin', 'Kamin'], ['lichtkuppel', 'Lichtkuppel'], ['fenster', 'Fenster'],
+  ['arrow', 'Pfeil'], ['mark', 'Kreis'], ['leak', 'Undicht'], ['penetration', 'Durchdringung'],
+  ['gully', 'Gully'], ['luefter', 'Lüfter'], ['sekurant', 'Sekurant'],
+  ['kamin', 'Kamin'], ['lichtkuppel', 'Lichtkuppel'], ['fenster', 'Fenster'],
 ];
 function edgeLook(e) {
   return { color: e.color || (e.free ? '#7048e8' : '#1f2933'), dash: e.dash != null ? !!e.dash : !!e.free };
@@ -313,15 +319,32 @@ function paintLabeled(ctx, s, x, y, r, selected, z = 1) {
     ctx.lineWidth = 2 * z;
     ctx.stroke();
   }
-  ctx.strokeStyle = s.color || '#111111';
-  ctx.lineWidth = Math.max(1.5, 1.7 * z);
+  const color = s.color || spec.color || '#111111';
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = Math.max(1.6, 1.8 * z);
   if (spec.shape === 'circle') {
+    const cr = r * 0.7;
     ctx.beginPath();
-    ctx.arc(x, y, r * 0.7, 0, Math.PI * 2);
+    ctx.arc(x, y, cr, 0, Math.PI * 2);
     ctx.stroke();
+    if (spec.mark === 'slash') {
+      const ext = cr * 1.16;
+      const u = ext / Math.SQRT2;
+      ctx.beginPath();
+      ctx.moveTo(x - u, y + u);
+      ctx.lineTo(x + u, y - u);
+      ctx.stroke();
+    }
   } else {
     const side = r * 1.2;
     ctx.strokeRect(x - side / 2, y - side / 2, side, side);
+    if (spec.mark && spec.mark !== 'slash') {
+      ctx.font = `700 ${Math.max(8, side * 0.42)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(spec.mark, x, y + 0.5);
+    }
   }
   const text = s.text || spec.label;
   const size = Math.max(13, 14 * z);
@@ -333,6 +356,18 @@ function paintLabeled(ctx, s, x, y, r, selected, z = 1) {
   ctx.strokeText(text, x, y + r * 0.9);
   ctx.fillStyle = '#111111';
   ctx.fillText(text, x, y + r * 0.9);
+  ctx.restore();
+}
+function paintSizeGrip(ctx, x, y, r, z = 1) {
+  const gr = Math.max(12, 13 * z);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x + r * 0.95, y + r * 0.95, gr, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+  ctx.lineWidth = 3 * z;
+  ctx.strokeStyle = '#0b7285';
+  ctx.stroke();
   ctx.restore();
 }
 function paintDoc(ctx, doc, w, h, selected) {
@@ -496,6 +531,11 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <button type="submit" class="btn primary">OK</button>
       <button type="button" id="drawDel" class="btn danger">Löschen</button>
     </form>
+    <div id="symbolSize" class="symbol-size" hidden>
+      <button type="button" id="sym-smaller" aria-label="Symbol kleiner">−</button>
+      <input id="sym-size" type="range" min="35" max="220" step="1" aria-label="Symbolgröße">
+      <button type="button" id="sym-bigger" aria-label="Symbol größer">+</button>
+    </div>
     <div id="drawCtx"></div>
     <div id="drawDock">
     <div class="draw-history">
@@ -743,6 +783,13 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       nameBox.hidden = !lineOn;
       nameBox.innerHTML = lineOn ? labelChoices(lineOn.name || '', 'data-line-name') : '';
     }
+    const sizeBox = el.querySelector('#symbolSize');
+    const sized = (doc.shapes || []).find((s) => s.id === selectedShape && LABELED_KINDS.has(s.kind));
+    if (sizeBox) {
+      sizeBox.hidden = !sized;
+      const slider = sizeBox.querySelector('#sym-size');
+      if (sized && slider && document.activeElement !== slider) slider.value = String(Math.round((sized.d || 0.075) * 1000));
+    }
     el.querySelector('#drawMsg').textContent = msg;
     const ctxBar = el.querySelector('#drawCtx');
     ctxBar.innerHTML = [
@@ -889,7 +936,9 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     };
     for (const s of d.shapes || []) {
       if (LABELED_KINDS.has(s.kind)) {
-        paintLabeled(ctx2, s, X(s.x), Y(s.y), (s.d || 0.075) / 2 * view.iw * view.s, selectedShape === s.id, z);
+        const rr = (s.d || 0.075) / 2 * view.iw * view.s;
+        paintLabeled(ctx2, s, X(s.x), Y(s.y), rr, selectedShape === s.id, z);
+        if (selectedShape === s.id) paintSizeGrip(ctx2, X(s.x), Y(s.y), rr, z);
         continue;
       }
       if (ICON_KINDS.has(s.kind)) {
@@ -1023,6 +1072,17 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     if (t <= 0.28) return 'tail';
     return 'shaft';
   }
+  function hitLabeledGrip(p) {
+    const s = (doc.shapes || []).find((x) => x.id === selectedShape && LABELED_KINDS.has(x.kind));
+    if (!s) return null;
+    const kx = pxPerNorm() || 1;
+    const ky = pxPerNormY() || 1;
+    const rPx = (s.d || 0.075) / 2 * kx;
+    const gx = s.x + (rPx * 0.95) / kx;
+    const gy = s.y + (rPx * 0.95) / ky;
+    const dist = Math.hypot((p[0] - gx) * kx, (p[1] - gy) * ky);
+    return dist <= 28 ? s : null;
+  }
   function hitShape(p) {
     const kx = pxPerNorm() || 1;
     const ky = pxPerNormY() || 1;
@@ -1046,7 +1106,10 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   }
   function symbolAt(kind, x, y) {
     const box = symbolBox(view.iw || img.naturalWidth || img.width || 1000, view.ih || img.naturalHeight || img.height || 1400);
-    if (LABELED_SYMBOLS[kind]) return { kind, x: clamp(x), y: clamp(y), d: 0.075, text: LABELED_SYMBOLS[kind].label, color: lineColor, symbol: true };
+    if (LABELED_SYMBOLS[kind]) {
+      const spec = LABELED_SYMBOLS[kind];
+      return { kind, x: clamp(x), y: clamp(y), d: spec.d || 0.075, text: spec.label, color: spec.color || lineColor, symbol: true };
+    }
     if (ICON_KINDS.has(kind)) return { kind, x: clamp(x), y: clamp(y), d: Math.max(box.d * 6, 0.14), color: lineColor, symbol: true };
     if (kind === 'circle') return { kind: 'circle', x: clamp(x), y: clamp(y), d: box.d, w: box.w, h: box.h, color: lineColor, dash: false, symbol: true };
     const left = Math.max(0, Math.min(1 - box.w, x - box.w / 2));
@@ -1311,6 +1374,16 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     hands = 'draw';
     const p = norm(ev);
     down = { x: ev.clientX, y: ev.clientY, line: null, shape: null, text: null };
+    const sizeGrip = hitLabeledGrip(p);
+    if (sizeGrip) {
+      selectedShape = sizeGrip.id;
+      selectedEdge = null;
+      selectedText = null;
+      detail = 'shape';
+      active = { tool: 'shapesize', id: sizeGrip.id, x0: p[0], y0: p[1], od: sizeGrip.d || 0.075, moved: false, origin: clone(doc) };
+      paint();
+      return;
+    }
     const grip = hitTextGrip(p);
     if (grip) {
       selectedText = grip.id;
@@ -1518,6 +1591,20 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
         active.moved = true;
       }
       if (active.moved) { doc = moveText(doc, active.id, p[0], p[1]); paint(); }
+    } else if (active.tool === 'shapesize') {
+      if (cssDist(active.x0, active.y0, p[0], p[1]) > 6) {
+        if (!active.moved && active.origin) rememberUndo(active.origin);
+        active.moved = true;
+      }
+      if (active.moved) {
+        const s = (doc.shapes || []).find((x) => x.id === active.id);
+        const kx = pxPerNorm() || 1;
+        if (s) {
+          const dist = Math.hypot((p[0] - s.x) * kx, (p[1] - s.y) * (pxPerNormY() || 1));
+          s.d = clampSymbolSize((dist / kx) * 1.5);
+        }
+        paint();
+      }
     } else if (active.tool === 'shape') {
       if (cssDist(active.x0, active.y0, p[0], p[1]) > 8) {
         if (!active.moved && active.origin) rememberUndo(active.origin);
@@ -1695,7 +1782,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       selectedText = null;
       detail = 'shape';
       paint();
-    } else if (act.tool === 'shape' && act.moved) await persist();
+    } else if ((act.tool === 'shape' || act.tool === 'shapesize') && act.moved) await persist();
     else if (act.tool === 'face' && act.moved) {
       const base = (doc.faceOffsets || []).find((f) => f.sig === act.sig) || { dx: 0, dy: 0 };
       await commit(setFaceOffset(doc, act.sig, (base.dx || 0) + act.dx, (base.dy || 0) + act.dy));
@@ -1845,6 +1932,43 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     msg = 'Maßstab gesetzt. Weitere Maße werden als ca. vorgeschlagen.';
     paint();
   };
+  let sizeBase = null;
+  function selectedLabeled() {
+    return (doc.shapes || []).find((s) => s.id === selectedShape && LABELED_KINDS.has(s.kind)) || null;
+  }
+  async function resizeLabeled(nextD) {
+    const s = selectedLabeled();
+    if (!s) return;
+    sizeBase = null;
+    await commit(patchShape(doc, s.id, { d: clampSymbolSize(nextD) }));
+  }
+  el.querySelector('#sym-smaller').onclick = () => {
+    const s = selectedLabeled();
+    if (s) resizeLabeled((s.d || 0.075) - 0.015);
+  };
+  el.querySelector('#sym-bigger').onclick = () => {
+    const s = selectedLabeled();
+    if (s) resizeLabeled((s.d || 0.075) + 0.015);
+  };
+  const sizeSlider = el.querySelector('#sym-size');
+  sizeSlider.addEventListener('pointerdown', () => { sizeBase = clone(doc); });
+  sizeSlider.addEventListener('input', () => {
+    const s = selectedLabeled();
+    if (!s || !sizeBase) return;
+    doc = patchShape(sizeBase, s.id, { d: clampSymbolSize(+sizeSlider.value / 1000) });
+    paint();
+  });
+  sizeSlider.addEventListener('change', async () => {
+    if (!sizeBase) return;
+    const preview = doc;
+    const before = sizeBase;
+    sizeBase = null;
+    const oldD = (before.shapes || []).find((s) => s.id === selectedShape)?.d;
+    const newD = (preview.shapes || []).find((s) => s.id === selectedShape)?.d;
+    if (oldD === newD) { doc = before; paint(); return; }
+    doc = before;
+    await commit(preview);
+  });
   el.querySelector('#symbolBar').addEventListener('click', async (ev) => {
     const b = ev.target.closest('[data-sym]');
     if (!b) return;
@@ -1852,7 +1976,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     tool = kind;
     const n = (doc.shapes || []).length;
     const labeled = !!LABELED_SYMBOLS[kind];
-    const slots = [[0.18, 0.22], [0.5, 0.22], [0.82, 0.22], [0.34, 0.55], [0.66, 0.55]];
+    const slots = [[0.16, 0.2], [0.5, 0.2], [0.84, 0.2], [0.16, 0.58], [0.5, 0.58], [0.84, 0.58]];
     const slot = labeled ? slots[(doc.shapes || []).filter((s) => LABELED_KINDS.has(s.kind)).length % slots.length] : null;
     const x = slot ? slot[0] : 0.16 + (n % 5) * 0.16;
     const y = slot ? slot[1] : 0.22 + Math.floor(n / 5) * 0.2;

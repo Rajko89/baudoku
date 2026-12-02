@@ -107,22 +107,37 @@ try {
     assert.ok(del && del.height >= 44);
     await page.locator('[data-fav-yes="Ortgang"]').click();
     assert.equal(await page.locator('#lineNames [data-line-name="Ortgang"]').count(), 0);
+    await page.locator('#draw-line').click();
+    await gesture([await at(0.5, 0.12)]);
     await page.locator('#draw-symbols').click();
     await page.locator('#symbolBar').waitFor();
-    for (const name of ['Gully', 'Lüfter', 'Kamin', 'Lichtkuppel', 'Fenster']) {
+    for (const name of ['Schaden', 'Wasserlauf', 'Dachrinne']) {
+      assert.equal(await page.locator('#symbolBar button').filter({ hasText: name }).count(), 0, name);
+    }
+    await page.locator('#symbolBar button', { hasText: 'Gully' }).evaluate((el) => el.scrollIntoView({ inline: 'start', block: 'nearest' }));
+    if (tag === '390') await page.screenshot({ path: join(art, 'baudoku-symbolpalette-390.png') });
+    for (const name of ['Gully', 'Lüfter', 'Sekurant', 'Kamin', 'Lichtkuppel', 'Fenster']) {
       const b = page.locator('#symbolBar button', { hasText: name });
       const box = await b.boundingBox();
       assert.ok(box && box.height >= 48, name);
       await b.click();
     }
-    await page.locator('#symbolBar').evaluate((el) => { el.scrollLeft = el.scrollWidth; });
-    if (tag === '390') await page.screenshot({ path: join(art, 'baudoku-symbolpalette-390.png') });
-    const shapes = await page.evaluate(() => window.__baudoku.draw.shapes().map((s) => ({ kind: s.kind, text: s.text })));
-    assert.deepEqual(shapes.map((s) => s.text), ['Gully', 'Lüfter', 'Kamin', 'Lichtkuppel', 'Fenster']);
+    const shapes = await page.evaluate(() => window.__baudoku.draw.shapes().map((s) => ({ kind: s.kind, text: s.text, color: s.color, d: s.d })));
+    assert.deepEqual(shapes.map((s) => s.text), ['Gully', 'Lüfter', 'Sekurant', 'Kamin', 'Lichtkuppel', 'Fenster']);
+    const luefter = shapes.find((s) => s.kind === 'luefter');
+    const gully = shapes.find((s) => s.kind === 'gully');
+    assert.equal(luefter.color, '#e03131');
+    assert.ok(luefter.d < gully.d);
+    assert.equal(shapes.find((s) => s.kind === 'sekurant').color, '#2b8a3e');
+    const before = shapes.find((s) => s.kind === 'fenster').d;
+    const bigger = await page.locator('#sym-bigger').boundingBox();
+    assert.ok(bigger && bigger.height >= 44);
+    for (let i = 0; i < 4; i++) await page.locator('#sym-bigger').click();
+    await page.waitForFunction((d) => window.__baudoku.draw.shapes().find((s) => s.kind === 'fenster').d > d, before);
     await page.locator('#draw-undo').click();
-    await page.waitForFunction(() => window.__baudoku.draw.shapes().length === 4);
+    await page.waitForFunction((d) => window.__baudoku.draw.shapes().find((s) => s.kind === 'fenster').d < d + 0.001, before + 0.05);
     await page.locator('#draw-redo').click();
-    await page.waitForFunction(() => window.__baudoku.draw.shapes().length === 5);
+    await page.waitForFunction((d) => window.__baudoku.draw.shapes().find((s) => s.kind === 'fenster').d > d, before);
     if (tag === '390') await page.screenshot({ path: join(art, 'baudoku-symbole-zeichnung-390.png') });
     if (tag === '390') {
       await page.locator('#drawBack').click();
