@@ -314,35 +314,130 @@ function renumberGroup(doc, group, base) {
   if (!ordered) return;
   ordered.forEach((o, i) => { o.e.base = base; o.e.label = base + (ordered.length > 1 ? String(i + 1) : ''); });
 }
-export function splitEdgeAt(doc, edgeId, t = 0.5) {
+function splitNumber(token) {
+  const t = String(token || '').trim().replace(/\s/g, '').replace(',', '.');
+  if (!t || /^rest$/i.test(t)) return null;
+  const n = +t;
+  return isFinite(n) ? n : NaN;
+}
+export function parseSplitInput(text, { meters = null, fromEnd = false, mode = 'auto' } = {}) {
+  const raw = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!raw) return { error: 'Bitte eine Teilung eingeben.' };
+  const equalText = raw.match(/^(?:in\s+)?(\d{1,2})\s*(?:gleiche?(?:\s+teile)?|teile)$/i);
+  if (mode === 'equal' || equalText) {
+    const n = +(equalText ? equalText[1] : raw);
+    if (!Number.isInteger(n) || n < 2 || n > 12) return { error: 'Bitte 2 bis 12 gleiche Teile.' };
+    const ts = [];
+    for (let i = 1; i < n; i++) ts.push(i / n);
+    return { ts, kind: 'equal' };
+  }
+  let parts;
+  let kind = 'length';
+  if (raw.includes('%')) {
+    kind = 'percent';
+    parts = raw.split('+').map((p) => splitNumber(p.replace('%', '')));
+  } else if (/^\d+(?:\s*:\s*\d+)+$/.test(raw.replace(',', '.'))) {
+    kind = 'ratio';
+    parts = raw.replace(',', '.').split(':').map((p) => +p.trim());
+  } else {
+    parts = raw.split('+').map(splitNumber).filter((n) => n != null);
+  }
+  if (parts.some((n) => !isFinite(n) || n <= 0)) return { error: 'Die Angaben müssen größer als 0 sein.' };
+  let fractions;
+  if (kind === 'percent') {
+    const sum = parts.reduce((s, n) => s + n, 0);
+    if (sum > 100.01) return { error: 'Die Prozente sind zusammen mehr als 100.' };
+    fractions = parts.map((n) => n / 100);
+  } else if (kind === 'ratio') {
+    const sum = parts.reduce((s, n) => s + n, 0);
+    fractions = parts.map((n) => n / sum);
+  } else if (meters != null && isFinite(+meters) && +meters > 0) {
+    const sum = parts.reduce((s, n) => s + n, 0);
+    if (sum > +meters + 0.02) return { error: 'Die Abschnitte sind länger als die Linie.' };
+    fractions = parts.map((n) => n / +meters);
+  } else if (parts.every((n) => n < 1)) {
+    const sum = parts.reduce((s, n) => s + n, 0);
+    if (sum > 1.01) return { error: 'Die Anteile sind zusammen mehr als die ganze Linie.' };
+    fractions = parts;
+    kind = 'ratio';
+  } else return { error: 'Ohne Maß oder Maßstab nur Prozent, ein Verhältnis wie 1:2 oder gleiche Teile.' };
+  const ts = [];
+  let acc = 0;
+  for (const f of fractions) {
+    acc += f;
+    if (acc < 0.995) ts.push(fromEnd ? 1 - acc : acc);
+  }
+  ts.sort((a, b) => a - b);
+  if (!ts.length) return { error: 'Damit bleibt kein Teilungspunkt übrig.' };
+  return { ts, kind };
+}
+export function splitEdgeAtMany(doc, edgeId, ts, opts = {}) {
+  const lo = opts.lo ?? 0.03;
+  const hi = opts.hi ?? 0.97;
+  const gap = opts.gap ?? 0.02;
   const d = clone(doc);
   const e = edgeById(d, edgeId);
   if (!e) return d;
   const a = nodeById(d, e.a), b = nodeById(d, e.b);
   if (!a || !b) return d;
-  const tt = Math.min(0.85, Math.max(0.15, +t || 0.5));
-  const n = { id: nid(d, 'n'), x: a.x + (b.x - a.x) * tt, y: a.y + (b.y - a.y) * tt };
-  d.nodes.push(n);
+  const cuts = [];
+  for (const t of ts || []) {
+    const n = +t;
+    if (!isFinite(n)) continue;
+    const tt = Math.min(hi, Math.max(lo, n));
+    if (cuts.some((c) => Math.abs(c - tt) < gap)) continue;
+    cuts.push(tt);
+  }
+  cuts.sort((x, y) => x - y);
+  if (!cuts.length) return d;
   const base = e.base || String(e.label || 'a').replace(/\d+$/, '') || 'a';
   const group = e.group || nid(d, 'g');
   const total = e.total || (e.measure && isFinite(+e.measure.value) ? { value: +e.measure.value, unit: e.measure.unit || 'm' } : null);
   const parent = e.measure && isFinite(+e.measure.value) ? +e.measure.value : (total && !e.group ? +total.value : null);
-  const m1 = parent == null ? null : { value: round2(parent * tt), unit: (e.measure || total).unit || 'm', source: 'user' };
-  const m2 = parent == null ? null : { value: round2(parent - m1.value), unit: (e.measure || total).unit || 'm', source: 'user' };
-  const shared = { free: !!e.free, color: e.color, dash: e.dash, group, base, total: total || (m1 ? { value: round2(m1.value + m2.value), unit: m1.unit } : null) };
+  const unit = (e.measure || total)?.unit || 'm';
+  const bounds = [0, ...cuts, 1];
+  const values = [];
+  if (parent != null) {
+    let used = 0;
+    for (let i = 0; i < bounds.length - 1; i++) {
+      if (i === bounds.length - 2) values.push(round2(parent - used));
+      else {
+        const v = round2(parent * (bounds[i + 1] - bounds[i]));
+        values.push(v);
+        used = round2(used + v);
+      }
+    }
+  }
+  const nodes = cuts.map((tt) => {
+    const n = { id: nid(d, 'n'), x: a.x + (b.x - a.x) * tt, y: a.y + (b.y - a.y) * tt };
+    d.nodes.push(n);
+    return n;
+  });
+  const chain = [a, ...nodes, b];
+  const shared = { free: !!e.free, color: e.color, dash: e.dash, group, base, total: total || (parent != null ? { value: parent, unit } : null) };
   if (cleanPartName(e.name)) shared.name = cleanPartName(e.name);
-  const e2id = nid(d, 'e');
-  const e1 = { id: e.id, a: e.a, b: n.id, label: base + '1', measure: m1, ...shared };
-  const e2 = { id: e2id, a: n.id, b: e.b, label: base + '2', measure: m2, ...shared };
-  d.edges = d.edges.filter((x) => x.id !== e.id).concat([e1, e2]);
+  if (e.quiet) shared.quiet = true;
+  const ids = [];
+  const pieces = [];
+  for (let i = 0; i < chain.length - 1; i++) {
+    const id = i === 0 ? e.id : nid(d, 'e');
+    ids.push(id);
+    pieces.push({ id, a: chain[i].id, b: chain[i + 1].id, label: base + (i + 1), measure: parent == null ? null : { value: values[i], unit, source: 'user' }, ...shared });
+  }
+  const lastId = ids[ids.length - 1];
+  d.edges = d.edges.filter((x) => x.id !== e.id).concat(pieces);
   d.rights = (d.rights || []).map((r) => {
     if (r.e1 !== e.id && r.e2 !== e.id) return r;
     if (r.node !== e.b) return r;
-    return { ...r, e1: r.e1 === e.id ? e2id : r.e1, e2: r.e2 === e.id ? e2id : r.e2 };
+    return { ...r, e1: r.e1 === e.id ? lastId : r.e1, e2: r.e2 === e.id ? lastId : r.e2 };
   });
-  d.seq = [...(d.seq || []).filter((s) => !(s.type === 'edge' && s.id === e.id)), { type: 'edge', id: e.id }, { type: 'edge', id: e2id }];
+  d.seq = [...(d.seq || []).filter((s) => !(s.type === 'edge' && s.id === e.id)), ...ids.map((id) => ({ type: 'edge', id }))];
   renumberGroup(d, group, base);
   return d;
+}
+export function splitEdgeAt(doc, edgeId, t = 0.5) {
+  const n = +t;
+  return splitEdgeAtMany(doc, edgeId, [isFinite(n) && n !== 0 ? n : 0.5], { lo: 0.15, hi: 0.85, gap: 0 });
 }
 export function isSplitNode(doc, nodeId) {
   const es = (doc.edges || []).filter((e) => e.a === nodeId || e.b === nodeId);

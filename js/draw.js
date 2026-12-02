@@ -5,9 +5,9 @@ import { emptyMeasure } from './geom.js';
 import {
   emptyDoc, addLine, addStroke, addText, editText, moveText, deleteText, setMeasure, setEdgeStyle, toggleRight, setParallel,
   snapTarget, importLegacyStrokes, importLegacySketch, legacyStrokes,
-  nodeById, edgeById, fmtNum, evaluateFaces, faceEvalAt, angleSnap, rightAtJoin, moveNode, moveEdge, setFaceOffset,
+  nodeById, edgeById, fmtNum, evaluateFaces, faceEvalAt, angleSnap, rightAtJoin, moveNode, moveEdge, setFaceOffset, suggestMeters, splitEdgeAtMany, parseSplitInput,
   constrainEndpoint, placeEndpoint, deleteEdge, splitEdgeAt, moveSplitPoint, isSplitNode, setEdgeName, edgeTitle, namedMeasure, addShape, patchShape, deleteShape, deleteStroke, symbolBox, fitSymbols, arrowSpan, uprightAngle, snapAngle, arrowLabelPlace,
-  addDim, patchDim, deleteDim, setScaleFromDim, suggestMeters, addMarker, patchMarker, deleteMarker,
+  addDim, patchDim, deleteDim, setScaleFromDim, addMarker, patchMarker, deleteMarker,
 } from './plan.js';
 
 export function zeichnungBeschriftung(caption) {
@@ -88,6 +88,11 @@ const SYMBOL_BUTTONS = [
   ['gully', 'Gully'], ['luefter', 'Lüfter'], ['sekurant', 'Sekurant'],
   ['kamin', 'Kamin'], ['lichtkuppel', 'Lichtkuppel'], ['fenster', 'Fenster'],
 ];
+const LEGEND_NAMES = {
+  arrow: 'Pfeil', mark: 'Kreis', damage: 'Schaden', leak: 'Undicht', water: 'Wasserlauf', gutter: 'Dachrinne', penetration: 'Durchdringung',
+  gully: 'Gully', luefter: 'Lüfter', sekurant: 'Sekurant', kamin: 'Kamin', lichtkuppel: 'Lichtkuppel', fenster: 'Fenster',
+};
+const LEGEND_ORDER = Object.keys(LEGEND_NAMES);
 function edgeLook(e) {
   return { color: e.color || (e.free ? '#7048e8' : '#1f2933'), dash: e.dash != null ? !!e.dash : !!e.free };
 }
@@ -350,16 +355,69 @@ function paintLabeled(ctx, s, x, y, r, selected, z = 1) {
       ctx.fillText(spec.mark, x, y + 0.5);
     }
   }
-  const text = s.text || spec.label;
-  const size = Math.max(13, 14 * z);
-  ctx.font = `700 ${size}px sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.lineWidth = Math.max(3, 3.5 * z);
-  ctx.strokeStyle = '#fff';
-  ctx.strokeText(text, x, y + r * 0.9);
-  ctx.fillStyle = '#111111';
-  ctx.fillText(text, x, y + r * 0.9);
+  ctx.restore();
+}
+function legendItems(doc) {
+  const shapes = doc?.shapes || [];
+  return LEGEND_ORDER.filter((kind) => shapes.some((s) => s.kind === kind)).map((kind) => {
+    const own = shapes.filter((s) => s.kind === kind);
+    const spec = LABELED_SYMBOLS[kind];
+    const colors = [...new Set(own.map((s) => String(s.color || spec?.color || '#111111').toLowerCase()))];
+    return { kind, name: LEGEND_NAMES[kind], color: colors.length === 1 ? colors[0] : (spec?.color || '#111111') };
+  });
+}
+function paintLegendIcon(ctx, kind, x, y, r, color, z) {
+  if (kind === 'arrow') {
+    paintArrow(ctx, x - r * 0.8, y, x + r * 0.85, y, { color, lw: Math.max(1.6, 1.8 * z), z: Math.max(0.7, z * 0.85), text: '' });
+    return;
+  }
+  if (LABELED_SYMBOLS[kind]) paintLabeled(ctx, { kind, color }, x, y, r, false, z);
+  else paintIcon(ctx, kind, x, y, r, color, false, z);
+}
+function paintLegend(ctx, doc, x, y, w, h, z = 1) {
+  const items = legendItems(doc);
+  if (!items.length || w < 40 || h < 40) return;
+  const font = Math.max(13, 15 * z);
+  const icon = Math.max(16, 18 * z);
+  const pad = Math.max(8, 10 * z);
+  const gap = Math.max(12, 16 * z);
+  ctx.save();
+  ctx.font = `700 ${font}px sans-serif`;
+  const widths = items.map((item) => icon + 8 * z + ctx.measureText(item.name).width);
+  const rows = [];
+  let row = [];
+  let used = pad;
+  widths.forEach((width, i) => {
+    if (row.length && used + width + pad > w) { rows.push(row); row = []; used = pad; }
+    row.push(i);
+    used += width + gap;
+  });
+  if (row.length) rows.push(row);
+  const rowH = Math.max(icon + 8 * z, font + 10 * z);
+  const band = rows.length * rowH + pad;
+  const top = y + h - band;
+  ctx.fillStyle = 'rgba(255,255,255,.96)';
+  ctx.fillRect(x, top, w, band);
+  ctx.strokeStyle = '#d0d7de';
+  ctx.lineWidth = Math.max(1, z);
+  ctx.beginPath();
+  ctx.moveTo(x, top);
+  ctx.lineTo(x + w, top);
+  ctx.stroke();
+  rows.forEach((indexes, r) => {
+    let cx = x + pad;
+    const cy = top + r * rowH + rowH / 2;
+    for (const i of indexes) {
+      const item = items[i];
+      paintLegendIcon(ctx, item.kind, cx + icon / 2, cy, icon * 0.72, item.color, z);
+      ctx.font = `700 ${font}px sans-serif`;
+      ctx.fillStyle = '#1f2933';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(item.name, cx + icon + 8 * z, cy);
+      cx += widths[i] + gap;
+    }
+  });
   ctx.restore();
 }
 function paintSizeGrip(ctx, x, y, r, z = 1) {
@@ -454,6 +512,7 @@ export function paintDoc(ctx, doc, w, h, selected) {
     ctx.fillStyle = f.ok ? '#0b7285' : '#c92a2a';
     ctx.fillText(f.text, f.x * w, f.y * h + 5);
   }
+  paintLegend(ctx, doc, 0, 0, w, h, zDoc);
 }
 
 function docFrom(photo, sheet, sketch) {
@@ -489,6 +548,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   let snapOn = localStorage.getItem('baudoku-snap') !== '0';
   let symbolsOpen = false;
   let favAsk = '';
+  let split = null;
   let active = null;
   let selectedEdge = null;
   let selectedText = null;
@@ -540,6 +600,19 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <input id="sym-size" type="range" min="35" max="220" step="1" aria-label="Symbolgröße">
       <button type="button" id="sym-bigger" aria-label="Symbol größer">+</button>
     </div>
+    <div id="splitBar" hidden>
+      <button type="button" id="split-mid">Mitte</button>
+      <button type="button" id="split-measure">Maße</button>
+      <button type="button" id="split-equal">Gleich</button>
+      <button type="button" id="split-end">vom Anfang</button>
+      <button type="button" id="split-ok" class="primary">Fertig</button>
+      <button type="button" id="split-cancel">Abbrechen</button>
+      <div id="splitPoints"></div>
+    </div>
+    <form id="splitForm" hidden>
+      <input id="splitInput" autocomplete="off" inputmode="decimal" placeholder="2,50 + 3,10 + Rest">
+      <button type="submit" id="split-apply">Übernehmen</button>
+    </form>
     <div id="drawCtx"></div>
     <div id="drawDock">
     <div class="draw-history">
@@ -821,14 +894,26 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       await refreshArea();
     };
     const splitBtn = el.querySelector('#btn-split');
-    if (splitBtn) splitBtn.onclick = async () => {
-      const id = selectedEdge;
-      if (!id) return;
-      await commit(splitEdgeAt(doc, id, 0.5));
-      selectedEdge = id;
-      msg = 'Teilpunkt ziehen, um die Längen zu verschieben.';
-      await refreshArea();
+    if (splitBtn) splitBtn.onclick = () => {
+      split = { edgeId: selectedEdge, points: [], fromEnd: false, loupe: null };
+      msg = 'Punkte auf die Linie setzen oder Maße eingeben. Fertig teilt die Linie.';
+      paint();
     };
+    const splitBar = el.querySelector('#splitBar');
+    if (splitBar) {
+      splitBar.hidden = !split;
+      const endBtn = el.querySelector('#split-end');
+      if (endBtn && split) endBtn.textContent = split.fromEnd ? 'vom Ende' : 'vom Anfang';
+      const list = el.querySelector('#splitPoints');
+      const edge = split ? edgeById(doc, split.edgeId) : null;
+      const len = edge ? lineMeters(edge) : null;
+      if (list) list.innerHTML = split ? split.points.map((tt, i) => {
+        const label = len ? `${fmtNum(len.value * tt)} ${len.unit}` : `${fmtNum(tt * 100)} %`;
+        return `<span class="split-pt"><b>${i + 1}</b> ${label}<button type="button" class="split-x" data-split-del="${i}" aria-label="Punkt ${i + 1} entfernen">×</button></span>`;
+      }).join('') : '';
+    }
+    const splitForm = el.querySelector('#splitForm');
+    if (splitForm && !split) splitForm.hidden = true;
     const delShape = el.querySelector('#btn-del-shape');
     if (delShape) delShape.onclick = async () => {
       const id = selectedShape;
@@ -910,6 +995,56 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
         ctx2.stroke();
       }
     }
+    if (split?.edgeId) {
+      const se = edgeById(d, split.edgeId);
+      const sa = nodeById(d, se?.a), sb = nodeById(d, se?.b);
+      if (sa && sb) {
+        split.points.forEach((tt, i) => {
+          const x = sa.x + (sb.x - sa.x) * tt, y = sa.y + (sb.y - sa.y) * tt;
+          ctx2.beginPath();
+          ctx2.arc(X(x), Y(y), 16 * z, 0, 7);
+          ctx2.fillStyle = '#fff';
+          ctx2.fill();
+          ctx2.lineWidth = 3 * z;
+          ctx2.strokeStyle = '#e8590c';
+          ctx2.stroke();
+          ctx2.fillStyle = '#111';
+          ctx2.font = `700 ${13 * z}px sans-serif`;
+          ctx2.textAlign = 'center';
+          ctx2.textBaseline = 'middle';
+          ctx2.fillText(String(i + 1), X(x), Y(y));
+        });
+        if (split.loupe) {
+          const R = 62;
+          const cx = canvas.width - R - 14, cy = R + 14;
+          const zoom = 4.5;
+          const SX = (nx) => cx + (X(nx) - X(split.loupe.x)) * zoom;
+          const SY = (ny) => cy + (Y(ny) - Y(split.loupe.y)) * zoom;
+          ctx2.save();
+          ctx2.beginPath();
+          ctx2.arc(cx, cy, R, 0, Math.PI * 2);
+          ctx2.clip();
+          ctx2.fillStyle = 'rgba(255,255,255,.96)';
+          ctx2.fillRect(cx - R, cy - R, R * 2, R * 2);
+          ctx2.strokeStyle = '#111';
+          ctx2.lineWidth = 5;
+          ctx2.beginPath();
+          ctx2.moveTo(SX(sa.x), SY(sa.y));
+          ctx2.lineTo(SX(sb.x), SY(sb.y));
+          ctx2.stroke();
+          ctx2.beginPath();
+          ctx2.arc(cx, cy, 7, 0, Math.PI * 2);
+          ctx2.fillStyle = '#e8590c';
+          ctx2.fill();
+          ctx2.restore();
+          ctx2.beginPath();
+          ctx2.arc(cx, cy, R, 0, Math.PI * 2);
+          ctx2.lineWidth = 3;
+          ctx2.strokeStyle = '#0b7285';
+          ctx2.stroke();
+        }
+      }
+    }
     for (const t of d.texts || []) {
       paintText(ctx2, X(t.x), Y(t.y), t.text, t.ang || 0, 18 * z);
       if (t.id === selectedText) {
@@ -980,6 +1115,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       ctx2.fillStyle = '#2b8a3e'; ctx2.font = `700 ${16 * z}px sans-serif`; ctx2.textAlign = 'left';
       ctx2.fillText('∟', X(active.start.x) + 8 * z, Y(active.start.y) - 8 * z);
     }
+    paintLegend(ctx2, d, X(0), Y(0), Math.max(1, X(1) - X(0)), Math.max(1, Y(1) - Y(0)), z);
   }
   function hitHandle(p) {
     if (!selectedEdge) return null;
@@ -1381,6 +1517,25 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     if (hands === 'hold' || hands === 'pinch') return;
     hands = 'draw';
     const p = norm(ev);
+    if (split) {
+      const hit = projectSplit(p);
+      if (hit && hit.dist <= 36) {
+        let index = split.points.findIndex((tt) => Math.abs(tt - hit.t) < 0.04);
+        if (index < 0) {
+          const t = snapSplit(hit.t, -1);
+          split.points.push(t);
+          split.points.sort((a, b) => a - b);
+          index = split.points.indexOf(t);
+        }
+        active = { tool: 'splitmove', index };
+        split.loupe = { x: hit.x, y: hit.y };
+        down = { x: ev.clientX, y: ev.clientY, line: null, shape: null, text: null };
+        paint();
+        return;
+      }
+      down = { x: ev.clientX, y: ev.clientY, line: null, shape: null, text: null };
+      return;
+    }
     down = { x: ev.clientX, y: ev.clientY, line: null, shape: null, text: null };
     const sizeGrip = hitLabeledGrip(p);
     if (sizeGrip) {
@@ -1558,6 +1713,15 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     }
     if (hands === 'hold' || !active) return;
     const p = norm(ev);
+    if (active.tool === 'splitmove' && split) {
+      const hit = projectSplit(p);
+      if (hit) {
+        split.points[active.index] = snapSplit(hit.t, active.index);
+        split.loupe = { x: hit.x, y: hit.y };
+      }
+      paint();
+      return;
+    }
     if (active.tool === 'pen') {
       const last = active.points[active.points.length - 1];
       if (Math.hypot(p[0] - last[0], p[1] - last[1]) > 0.004) active.points.push(p);
@@ -1693,7 +1857,10 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   const end = async () => {
     if (!active) return;
     const act = active; active = null; showSnap(null);
-    if (act.tool === 'pen' && act.points.length >= 2) { doc.pen = pen; await commit(addStroke(doc, act.points, pen)); }
+    if (act.tool === 'splitmove') {
+      if (split) { split.loupe = null; split.points.sort((a, b) => a - b); }
+      paint();
+    } else if (act.tool === 'pen' && act.points.length >= 2) { doc.pen = pen; await commit(addStroke(doc, act.points, pen)); }
     else if (act.tool === 'editwait') {
       if (cssDist(act.x0, act.y0, act.raw[0], act.raw[1]) <= 12) {
         selectedEdge = act.hitEdge || doc.edges.find((e) => e.a === act.grab.id || e.b === act.grab.id)?.id || null;
@@ -1821,7 +1988,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const tap = !down || movedPx <= 14;
     const placing = tool === 'rect' || tool === 'circle' || tool === 'arrow' || tool === 'dim' || tool === 'marker' || isStamp(tool);
     const doubleShape = !down || tool === 'pen' || tool === 'measure' ? null : down.shape;
-    if (tap && !(placing && !doubleShape) && Date.now() - lastTapAt < 360 && Math.hypot(ev.clientX - lastTapX, ev.clientY - lastTapY) < 32) {
+    if (!split && tap && !(placing && !doubleShape) && Date.now() - lastTapAt < 360 && Math.hypot(ev.clientX - lastTapX, ev.clientY - lastTapY) < 32) {
       const textHit = !down || tool === 'measure' || placing ? null : down.text;
       const shapeHit = doubleShape;
       const lineHit = down && !placing && tool !== 'text' ? down.line : null;
@@ -1858,6 +2025,85 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   canvas.addEventListener('touchmove', (ev) => ev.preventDefault(), { passive: false });
   el.querySelector('#drawZoom').onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); resetZoom(); };
 
+  function lineMeters(edge) {
+    if (!edge) return null;
+    if (edge.measure && isFinite(+edge.measure.value)) return { value: +edge.measure.value, unit: edge.measure.unit || 'm', stored: true };
+    const a = nodeById(doc, edge.a), b = nodeById(doc, edge.b);
+    const meters = a && b ? suggestMeters(doc, a.x, a.y, b.x, b.y) : null;
+    return meters == null ? null : { value: meters, unit: 'm', stored: false };
+  }
+  function projectSplit(p) {
+    if (!split) return null;
+    const e = edgeById(doc, split.edgeId);
+    const a = nodeById(doc, e?.a), b = nodeById(doc, e?.b);
+    if (!a || !b) return null;
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1;
+    let t = ((p[0] - a.x) * dx + (p[1] - a.y) * dy) / l2;
+    t = Math.min(0.97, Math.max(0.03, t));
+    return { t, x: a.x + dx * t, y: a.y + dy * t, dist: Math.hypot((p[0] - (a.x + dx * t)) * (pxPerNorm() || 1), (p[1] - (a.y + dy * t)) * (pxPerNormY() || 1)) };
+  }
+  function snapSplit(t, self) {
+    let next = Math.min(0.97, Math.max(0.03, t));
+    if (snapOn) {
+      const near = Math.round(next / 0.05) * 0.05;
+      if (Math.abs(near - next) < 0.018) next = Math.min(0.97, Math.max(0.03, near));
+    }
+    if (split?.points.some((p, i) => i !== self && Math.abs(p - next) < 0.03)) return Math.min(0.97, Math.max(0.03, t));
+    return next;
+  }
+  el.querySelector('#splitBar').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('button');
+    if (!b || !split) return;
+    if (b.id === 'split-cancel') { split = null; msg = ''; paint(); return; }
+    if (b.dataset.splitDel != null) { split.points.splice(+b.dataset.splitDel, 1); paint(); return; }
+    if (b.id === 'split-end') { split.fromEnd = !split.fromEnd; paint(); return; }
+    if (b.id === 'split-mid') {
+      const id = split.edgeId;
+      split = null;
+      await commit(splitEdgeAt(doc, id, 0.5));
+      selectedEdge = id;
+      detail = 'line';
+      msg = 'In der Mitte geteilt.';
+      await refreshArea();
+      return;
+    }
+    if (b.id === 'split-ok') {
+      if (!split.points.length) { msg = 'Zuerst einen Teilungspunkt setzen.'; paint(); return; }
+      const id = split.edgeId;
+      const pts = split.points.slice();
+      const len = lineMeters(edgeById(doc, id));
+      split = null;
+      let next = doc;
+      if (len && !len.stored) next = setMeasure(next, id, len.value, 'm');
+      await commit(splitEdgeAtMany(next, id, pts));
+      selectedEdge = id;
+      detail = 'line';
+      msg = 'Linie geteilt.';
+      await refreshArea();
+      return;
+    }
+    if (b.id === 'split-measure' || b.id === 'split-equal') {
+      const form = el.querySelector('#splitForm');
+      form.hidden = false;
+      form.dataset.mode = b.id === 'split-equal' ? 'equal' : 'length';
+      const input = el.querySelector('#splitInput');
+      const len = lineMeters(edgeById(doc, split.edgeId));
+      input.placeholder = form.dataset.mode === 'equal' ? 'Anzahl, z. B. 3' : (len ? '2,50 + 3,10 + Rest' : '30% + 40% oder 1:2');
+      input.focus();
+    }
+  });
+  el.querySelector('#splitForm').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    if (!split) return;
+    const form = el.querySelector('#splitForm');
+    const len = lineMeters(edgeById(doc, split.edgeId));
+    const parsed = parseSplitInput(el.querySelector('#splitInput').value, { meters: form.dataset.mode === 'equal' ? null : len?.value ?? null, fromEnd: split.fromEnd, mode: form.dataset.mode || 'auto' });
+    if (parsed.error) { msg = parsed.error; paint(); return; }
+    split.points = parsed.ts;
+    form.hidden = true;
+    msg = 'Punkte prüfen und bei Bedarf ziehen, dann Fertig.';
+    paint();
+  });
   el.querySelector('#draw-pen').onclick = () => { tool = 'pen'; paint(); };
   el.querySelector('#draw-line').onclick = () => { tool = 'line'; lineDash = false; paint(); };
   el.querySelector('#draw-free').onclick = () => { tool = 'free'; lineDash = true; paint(); };

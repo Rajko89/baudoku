@@ -172,6 +172,13 @@ body:has(.me) .toast{top:calc(130px + var(--safe-t));bottom:auto}
 .symbol-size[hidden]{display:none!important}
 .symbol-size button{min-width:48px;min-height:48px;border:0;border-radius:12px;background:#fff;color:#1f2933;font-size:1.6rem;font-weight:700}
 .symbol-size input{flex:1;height:44px}
+#splitBar,#splitForm{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;background:#24303a}
+#splitBar[hidden],#splitForm[hidden]{display:none!important}
+#splitBar button,#splitForm button{min-height:48px;min-width:64px;padding:0 10px;border:0;border-radius:12px;background:#fff;color:#1f2933;font-weight:700}
+#splitBar button.primary,#splitForm button{background:var(--accent);color:#fff}
+#splitBar .split-x{min-width:48px;background:#c92a2a;color:#fff}
+#splitPoints{display:flex;flex-wrap:wrap;gap:6px;width:100%}
+#splitForm input{flex:1;min-width:0;min-height:48px;border:0;border-radius:12px;padding:0 10px;font-size:1rem}
 #drawCtx{display:flex;flex-wrap:wrap;gap:6px;padding:0 8px 6px;background:#1f2933}
 #drawCtx:empty{display:none}
 #drawCtx .btn{flex:1;min-height:48px;background:#fff;color:#1f2933}

@@ -57,6 +57,7 @@ try {
     assert.equal(styled[0].color, '#e03131', tag);
     assert.equal(styled[0].dash, true, tag);
     await page.locator('#btn-split').click();
+    await page.locator('#split-mid').click();
     await page.waitForFunction(() => window.__baudoku.draw.edgeEnds().some((e) => e.label === 'a2'));
     const parts = await page.evaluate(() => window.__baudoku.draw.edgeEnds());
     assert.ok(parts.some((e) => e.label === 'a1') && parts.some((e) => e.label === 'a2'), tag + ' ' + JSON.stringify(parts));
