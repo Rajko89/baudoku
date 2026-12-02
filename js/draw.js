@@ -91,6 +91,10 @@ const SYMBOL_BUTTONS = [
 function edgeLook(e) {
   return { color: e.color || (e.free ? '#7048e8' : '#1f2933'), dash: e.dash != null ? !!e.dash : !!e.free };
 }
+function quietMeasure(e) {
+  if (!e?.quiet || !e.measure || e.measure.source === 'derived' || !isFinite(+e.measure.value) || +e.measure.value < 2) return '';
+  return `${fmtNum(e.measure.value)} ${e.measure.unit || 'm'}`;
+}
 function yellow(c) { return String(c || '').toLowerCase() === '#ffd43b'; }
 function paintArrow(ctx, x1, y1, x2, y2, { color = '#111111', dash = false, lw = 4, z = 1, text = '', side = 1 } = {}) {
   const dx = x2 - x1, dy = y2 - y1;
@@ -370,7 +374,7 @@ function paintSizeGrip(ctx, x, y, r, z = 1) {
   ctx.stroke();
   ctx.restore();
 }
-function paintDoc(ctx, doc, w, h, selected) {
+export function paintDoc(ctx, doc, w, h, selected) {
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   drawStrokes(ctx, (doc.strokes || []).map((s) => ({ points: s.points, width: s.width || 0.012, color: s.color })), w, h);
   for (const e of doc.edges || []) {
@@ -391,10 +395,10 @@ function paintDoc(ctx, doc, w, h, selected) {
     ctx.font = `700 ${Math.max(14, w / 40)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.lineWidth = 4; ctx.strokeStyle = '#fff';
-    const title = edgeTitle(e);
+    const title = e.quiet ? '' : edgeTitle(e);
     if (title) { ctx.strokeText(title, 0, -10); ctx.fillStyle = '#1f2933'; ctx.fillText(title, 0, -10); }
-    const named = namedMeasure(e);
-    const m = named || (e.measure ? `${e.label} = ${fmtNum(e.measure.value)} ${e.measure.unit || 'm'}` : '');
+    const named = e.quiet ? '' : namedMeasure(e);
+    const m = e.quiet ? quietMeasure(e) : (named || (e.measure ? `${e.label} = ${fmtNum(e.measure.value)} ${e.measure.unit || 'm'}` : ''));
     if (m) {
       ctx.font = `700 ${Math.max(13, w / 46)}px sans-serif`;
       ctx.strokeStyle = '#fff'; ctx.strokeText(m, 0, 16); ctx.fillStyle = MEASURE; ctx.fillText(m, 0, 16);
@@ -441,7 +445,7 @@ function paintDoc(ctx, doc, w, h, selected) {
     ctx.stroke();
     ctx.setLineDash([]);
   }
-  for (const f of evaluateFaces(doc)) {
+  if (!doc.skipFaces) for (const f of evaluateFaces(doc)) {
     ctx.font = `700 ${Math.max(15, w / 38)}px sans-serif`;
     ctx.textAlign = 'center';
     const tw = ctx.measureText(f.text).width + 16;
@@ -870,11 +874,14 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       ctx2.save(); ctx2.translate(mx, my); ctx2.rotate(ang);
       ctx2.font = `700 ${15 * z}px sans-serif`; ctx2.textAlign = 'center';
       ctx2.lineWidth = 4 * z; ctx2.strokeStyle = '#fff';
-      const title = edgeTitle(e);
+      const title = e.quiet ? '' : edgeTitle(e);
       if (title) { ctx2.strokeText(title, 0, -8 * z); ctx2.fillStyle = '#1f2933'; ctx2.fillText(title, 0, -8 * z); ctx2.strokeStyle = '#fff'; }
       const note = ann.find((n) => n.id === e.id);
-      const named = namedMeasure(e);
-      if (named || (e.measure && e.measure.source !== 'derived')) {
+      const named = e.quiet ? '' : namedMeasure(e);
+      if (e.quiet) {
+        const m = quietMeasure(e);
+        if (m) { ctx2.strokeText(m, 0, 16 * z); ctx2.fillStyle = MEASURE; ctx2.fillText(m, 0, 16 * z); }
+      } else if (named || (e.measure && e.measure.source !== 'derived')) {
         const m = named || `${fmtNum(e.measure.value)} ${e.measure.unit || 'm'}`;
         ctx2.strokeText(m, 0, 16 * z); ctx2.fillStyle = MEASURE; ctx2.fillText(m, 0, 16 * z);
       } else if (note?.derived) {
@@ -961,7 +968,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       if (far) paintArrow(ctx2, X(active.x0), Y(active.y0), X(active.raw[0]), Y(active.raw[1]), { color: lineColor, dash: false, lw: 4 * z, z });
     }
     ctx2.textAlign = 'center';
-    for (const f of evaluateFaces(d)) {
+    if (!d.skipFaces) for (const f of evaluateFaces(d)) {
       ctx2.font = `700 ${16 * z}px sans-serif`;
       const tw = ctx2.measureText(f.text).width + 16 * z;
       ctx2.fillStyle = 'rgba(255,255,255,.94)';
@@ -1117,6 +1124,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     return { kind: 'rect', x: left, y: top, w: box.w, h: box.h, d: box.d, color: lineColor, dash: false, symbol: true };
   }
   function hitFace(p) {
+    if (doc.skipFaces) return null;
     let best = null, bd = radiusNorm() * 1.8;
     for (const f of evaluateFaces(doc)) { const d = Math.hypot(f.x - p[0], f.y - p[1]); if (d < bd) { bd = d; best = f; } }
     return best;
@@ -2074,6 +2082,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   applyDock();
   async function refreshArea() {
     ann = [];
+    if (doc.skipFaces) { msg = ''; paint(); return; }
     const lines = [];
     for (const f of evaluateFaces(doc)) {
       lines.push(...(f.ev.steps || []));

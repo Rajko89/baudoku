@@ -70,7 +70,7 @@ try {
     const res = await fetch(url, { cache: 'no-store' });
     return { status: res.status, text: await res.text() };
   }, zwei);
-  assert.match(mainSw, /baudoku-v1\.7\.16/);
+  assert.match(mainSw, /baudoku-v1\.8\.0/);
   assert.match(mainSw, /startsWith\('baudoku-'\)/);
   assert.match(mainSw, /\/gaeb\//);
   assert.match(mainSw, /\/zwei\//);

@@ -136,11 +136,12 @@ export function addLine(doc, start, end, opts = {}) {
   const b = place(d, end);
   if (a === b) return d;
   if (d.edges.some((e) => (e.a === a && e.b === b) || (e.a === b && e.b === a))) return d;
-  if (absorbCollinear(d, a, b)) return d;
+  if (!opts.plain && absorbCollinear(d, a, b)) return d;
   const id = nid(d, 'e');
   const edge = { id, a, b, label: nextEdgeLabel(d), measure: null, free: !!opts.free };
   if (opts.color) edge.color = opts.color;
   if (opts.dash != null) edge.dash = !!opts.dash;
+  if (opts.quiet) edge.quiet = true;
   d.edges.push(edge);
   d.seq = [...(d.seq || []), { type: 'edge', id }];
   if (!opts.free) for (const r of opts.rights || []) addRight(d, r.nodeId, id, r.edgeId);

@@ -204,8 +204,9 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
       const maxH = 220;
       let w = CW, h = w * c.height / c.width; if (h > maxH) { h = maxH; w = h * c.width / c.height; }
       doc.addImage(data, 'JPEG', M + (CW - w) / 2, y, w, h); y += h + 4;
-      txt('Freie Skizze, leeres Blatt.', 8.5, 'italic', GREY);
-      for (const cyc of findCycles(drawn)) {
+      txt(sh.quelle || 'Freie Skizze, leeres Blatt.', 8.5, 'italic', GREY);
+      if (sh.nord) txt('Norden ist oben.', 8.5, 'italic', GREY);
+      if (!drawn.skipFaces) for (const cyc of findCycles(drawn)) {
         const ev = evaluateCycle(drawn, cyc.nodes);
         ev.steps.forEach((line) => txt(line, 10));
       }

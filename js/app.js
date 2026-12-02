@@ -8,11 +8,12 @@ import { mountEditor, rectify, fmtVal } from './measure.js';
 import { buildPdf } from './pdf.js';
 import { exportZip, importFile } from './backup.js';
 import { resyncProjectSketches } from './sketch.js';
-import { mountDraw } from './draw.js';
+import { mountDraw, paintDoc } from './draw.js';
 import { sketchProposals, importLegacyStrokes, importLegacySketch, legacyStrokes, cloneSketchDoc, partSummary } from './plan.js';
+import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, luftbildAusschnitt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, QUELLE_KURZ } from './kataster.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.7.16';
+const APP_VERSION = 'baudoku-v1.8.0';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -46,6 +47,7 @@ async function route() {
     if (parts[0] === 'sketch') return await viewSketch(parts[1]);
     if (parts[0] === 'draw') return await viewDraw(parts[1]);
     if (parts[0] === 'sheet') return await viewSheet(parts[1]);
+    if (parts[0] === 'kataster') return await viewKataster(parts[1]);
     go('#/');
   } catch (e) { console.error(e); APP.innerHTML = `<main><div class="card">Fehler: ${esc(e.message)}</div><a class="btn" href="#/">Zur Übersicht</a></main>`; }
 }
@@ -389,6 +391,7 @@ async function viewProject(pid, tab, q) {
   if (tab === 'sketches') {
     T.innerHTML = `<h2 class="sec" style="text-transform:none;color:inherit;font-size:1.25rem">Skizze</h2>
       <div class="grid2"><button class="btn primary" id="newSheet">Leeres Blatt</button><button class="btn" id="copySketch">Skizze übernehmen</button></div>
+      <button class="btn block" id="kataster" style="margin-top:8px">Grundriss aus Kataster (NRW)</button>
       <button class="btn block" id="editPhotos" style="margin-top:8px">Foto bearbeiten</button>
       <div id="copyBox"></div>
       <p class="small">Freie Skizze (leeres Blatt) und Zeichnen auf einem Foto nutzen denselben Editor. Eine übernommene Skizze ist eine eigene Kopie.</p>
@@ -397,6 +400,7 @@ async function viewProject(pid, tab, q) {
       <div id="skList">${sketches.map(s => `<div class="card" data-nav="#/sketch/${s.id}"><div class="meta"><div class="t">${esc(s.title || 'Flächenskizze')}</div><div class="small">${(s.faces || []).length} Flächen · ${(s.edges || []).length} Kanten</div></div></div>`).join('') || '<p class="small">Keine ältere Flächenskizze.</p>'}</div>`;
     $('#editPhotos').onclick = () => go(`#/p/${pid}?tab=photos`);
     $('#newSheet').onclick = () => newSheet(pid);
+    $('#kataster').onclick = () => go(`#/kataster/${pid}`);
     $('#copySketch').onclick = () => copySketchFlow(pid);
   }
 
@@ -679,6 +683,138 @@ async function copySketchFlow(pid) {
       go(nav);
     });
   });
+}
+async function viewKataster(pid) {
+  const project = await db.get('projects', pid); if (!project) return go('#/');
+  APP.innerHTML = header('Kataster NRW', { back: `#/p/${pid}?tab=sketches` }) + `<main>
+    <div class="card"><p>Gebäudeumriss aus dem amtlichen Liegenschaftskataster. Es entstehen zwei Skizzen: eine mit Maßen und eine blanko. ${esc(QUELLE_KURZ)}</p>
+      <label class="f">Straße<input id="kStr" autocomplete="off" placeholder="Straße"></label>
+      <div class="grid2"><label class="f">Hausnr.<input id="kNr" autocomplete="off" inputmode="text" placeholder="14"></label><label class="f">PLZ<input id="kPlz" autocomplete="off" inputmode="numeric" placeholder="33605"></label></div>
+      <label class="f">Ort<input id="kOrt" autocomplete="off" placeholder="Ort in NRW"></label>
+      <label class="chk"><input type="checkbox" id="kLuft" checked> Luftbild ins Projekt (DOP NRW)</label>
+      <label class="chk"><input type="checkbox" id="kUmriss" checked> Gebäudeumriss auf dem Luftbild</label>
+      <label class="chk"><input type="checkbox" id="kNachbarn"> Nachbargebäude in der Skizze</label>
+      <label class="chk"><input type="checkbox" id="kFlur"> Flurstücksgrenzen in der Skizze</label>
+      <button class="btn primary block" id="kSuch" style="margin-top:8px">Adresse suchen</button>
+      <p class="small" id="kMsg"></p>
+      <div id="kHits"></div>
+      <canvas id="kPreview" width="900" height="900" style="width:100%;height:auto;background:#e7eef5;border-radius:12px;margin-top:8px" hidden></canvas>
+      <button class="btn primary block" id="kTake" style="margin-top:8px" disabled>Zwei Skizzen anlegen</button>
+    </div></main>`;
+  const msg = $('#kMsg');
+  let treffer = [];
+  let gewaehlt = null;
+  let umfeld = { gebaeude: [], flurstuecke: [] };
+  const setMsg = (t) => { msg.textContent = t || ''; };
+  const preview = () => {
+    const c = $('#kPreview');
+    if (!gewaehlt) { c.hidden = true; return; }
+    c.hidden = false;
+    const main = gewaehlt.rings.find((r) => !r.hole)?.ring;
+    const holes = gewaehlt.rings.filter((r) => r.hole).map((r) => r.ring);
+    const extras = [];
+    if ($('#kNachbarn').checked) {
+      for (const g of umfeld.gebaeude) if (g.oid !== gewaehlt.oid) for (const r of g.rings) extras.push({ ring: r.ring, color: '#8ec8f5', dash: false });
+    }
+    if ($('#kFlur').checked) for (const f of umfeld.flurstuecke) for (const r of f.rings) extras.push({ ring: r.ring, color: '#9aa5b1', dash: true });
+    const doc = grundrissDokument({ main, holes, extras, measured: true, adresse: adresseText() });
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#e7eef5'; ctx.fillRect(0, 0, c.width, c.height);
+    paintDoc(ctx, doc, c.width, c.height, null);
+  };
+  function adresseText() {
+    const plz = $('#kPlz').value.trim();
+    return [$('#kStr').value.trim(), $('#kNr').value.trim()].filter(Boolean).join(' ') + (plz || $('#kOrt').value.trim() ? ', ' + [plz, $('#kOrt').value.trim()].filter(Boolean).join(' ') : '');
+  }
+  async function waehle(f) {
+    gewaehlt = f;
+    $('#kTake').disabled = true;
+    setMsg('Umgebung wird geladen …');
+    const main = f.rings.find((r) => !r.hole)?.ring;
+    const box = bboxOf([main]);
+    const pad = 20;
+    umfeld = await leseUmfeld({ minE: box.minE - pad, minN: box.minN - pad, maxE: box.maxE + pad, maxN: box.maxN + pad });
+    $('#kTake').disabled = false;
+    setMsg(`${f.lage || adresseText()} · ${f.funktion || 'Gebäude'}`);
+    preview();
+  }
+  $('#kSuch').onclick = async () => {
+    const street = $('#kStr').value.trim(), nr = $('#kNr').value.trim(), ort = $('#kOrt').value.trim();
+    gewaehlt = null; treffer = []; $('#kHits').innerHTML = ''; $('#kTake').disabled = true; $('#kPreview').hidden = true;
+    if (!street || !nr || !ort) { setMsg(meldung('adresse')); return; }
+    if (navigator.onLine === false) { setMsg(meldung('offline')); return; }
+    setMsg('Suche im Liegenschaftskataster …');
+    try {
+      const gemeinden = await sucheGemeinden(ort);
+      if (!gemeinden.length) { setMsg(meldung('ausserhalb')); return; }
+      const ags = [...new Set(gemeinden.map((g) => g.ags).filter(Boolean))];
+      const alle = [];
+      for (const key of ags) alle.push(...await sucheGebaeude(key, street));
+      treffer = alle.filter((g) => g.rings.some((r) => !r.hole && r.ring.length >= 3) && lagePasst(g.lage, street, nr));
+      if (!treffer.length) { setMsg(meldung('keinGebaeude')); return; }
+      $('#kHits').innerHTML = treffer.map((g, i) => `<button type="button" class="btn block kat-hit" data-hit="${i}" style="margin-top:6px">${esc(g.lage || adresseText())}${g.funktion ? ' · ' + esc(g.funktion) : ''}</button>`).join('');
+      $('#kHits').querySelectorAll('[data-hit]').forEach((b) => b.onclick = () => waehle(treffer[+b.dataset.hit]));
+      setMsg(treffer.length === 1 ? 'Ein Gebäude gefunden.' : `${treffer.length} Gebäude gefunden. Bitte eines wählen.`);
+      if (treffer.length === 1) await waehle(treffer[0]);
+    } catch (e) { setMsg(meldung(e.message === 'dienst' ? 'dienst' : 'dienst')); }
+  };
+  for (const id of ['kNachbarn', 'kFlur']) $('#' + id).onchange = () => { if (gewaehlt) preview(); };
+  $('#kTake').onclick = async () => {
+    if (!gewaehlt) return;
+    const main = gewaehlt.rings.find((r) => !r.hole).ring;
+    const holes = gewaehlt.rings.filter((r) => r.hole).map((r) => r.ring);
+    const extras = [];
+    if ($('#kNachbarn').checked) for (const g of umfeld.gebaeude) if (g.oid !== gewaehlt.oid) for (const r of g.rings) extras.push({ ring: r.ring, color: '#8ec8f5', dash: false });
+    if ($('#kFlur').checked) for (const f of umfeld.flurstuecke) for (const r of f.rings) extras.push({ ring: r.ring, color: '#9aa5b1', dash: true });
+    const adresse = adresseText();
+    const basis = { main, holes, extras, adresse };
+    const mit = grundrissDokument({ ...basis, measured: true });
+    const blank = grundrissDokument({ ...basis, measured: false });
+    const quelle = `Liegenschaftskataster NRW (ALKIS). ${QUELLE_KURZ}`;
+    const mk = async (title, doc) => {
+      const sheet = { id: uid(), projectId: pid, created: Date.now(), updated: Date.now(), title, width: 1400, height: 1400, doc, strokes: legacyStrokes(doc), quelle, nord: true };
+      await db.put('sheets', sheet);
+    };
+    await mk(`${adresse} blanko`, blank);
+    await mk(`${adresse} mit Maßen`, mit);
+    let luftHinweis = '';
+    if ($('#kLuft').checked) {
+      try { await speichereLuftbild(pid, project, main, adresse, $('#kUmriss').checked); }
+      catch (e) { console.error(e); luftHinweis = ' ' + meldung('luftbild'); }
+    }
+    await touchProject(pid);
+    toast('Zwei Skizzen angelegt.' + luftHinweis);
+    go(`#/p/${pid}?tab=sketches`);
+  };
+}
+async function speichereLuftbild(pid, project, ring, adresse, umriss) {
+  const box = luftbildAusschnitt(ring);
+  const res = await fetch(luftbildUrl(box));
+  if (!res.ok) throw new Error('luftbild');
+  const bmp = await createImageBitmap(await res.blob());
+  const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+  const g = c.getContext('2d'); g.drawImage(bmp, 0, 0);
+  if (umriss && ring.length) {
+    g.lineJoin = 'round'; g.lineCap = 'round';
+    g.beginPath();
+    ring.forEach((p, i) => { const [x, y] = pixelAufBild(box, p[0], p[1]); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.closePath();
+    g.strokeStyle = '#fff'; g.lineWidth = 5; g.stroke();
+    g.strokeStyle = '#111'; g.lineWidth = 2; g.stroke();
+  }
+  const original = await canvasToBlob(c, 'image/jpeg', 0.86);
+  let flug = null;
+  try {
+    const info = await fetch(flugInfoUrl(box));
+    if (info.ok) flug = parseFlugdatum(await info.text());
+  } catch (e) { /* Datum bleibt leer */ }
+  const s = await settings();
+  const time = flug || Date.now();
+  const r = await processImage(original, { projectName: project.name, firma: s.stampFirma ? s.firma : '', time, lat: null, lon: null, address: adresse, source: 'dop', timeKind: flug ? 'exif' : 'import' });
+  const datum = flug ? fmtDate(flug) : '';
+  const caption = [`Luftbild ${adresse}`, datum ? `Bildflug: ${datum}` : 'Aufnahmedatum nicht angegeben', QUELLE_KURZ].join('\n');
+  const rec = { id: uid(), projectId: pid, created: Date.now(), time, timeKind: flug ? 'exif' : 'import', lat: null, lon: null, acc: null, address: adresse, source: 'dop', caption, original, stamped: r.stamped, thumb: r.thumb, width: r.width, height: r.height, measure: emptyMeasure() };
+  await db.put('photos', rec);
 }
 async function newSheet(pid) {
   const r = await modal({ title: 'Freie Skizze', html: '<p>Leeres Blatt zum Zeichnen. Der Titel ist freiwillig.</p>', fields: [{ name: 'title', label: 'Titel (optional)', placeholder: 'Freie Skizze' }], buttons: [{ label: 'Abbrechen', value: null }, { label: 'Blatt anlegen', value: 'ok', cls: 'primary' }] });
