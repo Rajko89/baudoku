@@ -13,7 +13,7 @@ import { sketchProposals, importLegacyStrokes, importLegacySketch, legacyStrokes
 import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, luftbildAusschnitt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, ohneQuellenhinweis } from './kataster.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.8.6';
+const APP_VERSION = 'baudoku-v1.8.7';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -26,7 +26,7 @@ const UNITS = ['m²', 'm', 'Stk', 'lfm', 'psch', 'h', 'm³', 'kg'];
 let cleanup = [];
 const urls = []; const url = b => { if (!b) return ''; const u = URL.createObjectURL(b); urls.push(u); return u; };
 async function settings() { return { ...DEFAULTS, ...(await db.getSetting('app', {})) }; }
-window.__baudoku = { db };
+window.__baudoku = { db, version: APP_VERSION };
 
 /* ---------- Router ---------- */
 function parseHash() { const h = location.hash.slice(1) || '/'; const [p, q] = h.split('?'); return { parts: p.split('/').filter(Boolean), q: new URLSearchParams(q || '') }; }
@@ -70,7 +70,7 @@ async function viewList() {
   const photos = await db.all('photos'); const notes = await db.all('notes');
   const cnt = {}; photos.forEach(p => { (cnt[p.projectId] ||= { p: 0, n: 0, th: null, t: 0 }).p++; if (p.created > cnt[p.projectId].t) { cnt[p.projectId].t = p.created; cnt[p.projectId].th = p; } });
   notes.forEach(n => (cnt[n.projectId] ||= { p: 0, n: 0 }).n++);
-  APP.innerHTML = header('Baudoku', { sub: 'Projekte', right: `<button class="ib" data-nav="#/settings" aria-label="Einstellungen">⚙</button>` }) +
+  APP.innerHTML = header('Baudoku', { sub: 'Projekte · ' + APP_VERSION.replace('baudoku-', ''), right: `<button class="ib" data-nav="#/settings" aria-label="Einstellungen">⚙</button>` }) +
     `<main><div class="search"><input class="inp" id="q" type="search" placeholder="Projekt, Kunde, Adresse, BV-Nr. suchen" autocomplete="off"></div>
     <div class="plist" id="plist"></div></main><button class="btn primary fab" data-nav="#/new">＋ Neues Projekt</button>`;
   const render = () => {
@@ -889,10 +889,11 @@ async function viewSketch(id) {
 }
 
 /* ---------- Start ---------- */
-function showUpdateBar(reg) {
+function showUpdateBar(reg, version) {
   if (document.getElementById('sw-update')) return;
   const bar = document.createElement('button');
-  bar.id = 'sw-update'; bar.type = 'button'; bar.textContent = 'Neue Version – neu laden';
+  bar.id = 'sw-update'; bar.type = 'button';
+  bar.textContent = `Neue Version ${version || ''} – neu laden`.replace('  ', ' ');
   bar.onclick = () => { const w = reg.waiting; if (w) w.postMessage('skip-waiting'); else location.reload(); };
   document.body.appendChild(bar);
 }
@@ -905,15 +906,16 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     if (!hadController) { hadController = true; return; }
     location.reload();
   });
-  navigator.serviceWorker.register(swUrl, { scope: scopeUrl.href }).then((reg) => {
-    const poke = () => { if (reg.waiting && navigator.serviceWorker.controller) showUpdateBar(reg); };
+  navigator.serviceWorker.register(swUrl, { scope: scopeUrl.href, updateViaCache: 'none' }).then((reg) => {
+    const poke = (version) => { if (reg.waiting && navigator.serviceWorker.controller) showUpdateBar(reg, version); };
     poke();
+    reg.update().catch(() => {});
     reg.addEventListener('updatefound', () => {
       const nw = reg.installing; if (!nw) return;
       nw.addEventListener('statechange', () => { if (nw.state === 'installed') poke(); });
     });
     navigator.serviceWorker.addEventListener('message', (e) => {
-      if (e.data?.type === 'NEW_VERSION' && e.data.version !== APP_VERSION) showUpdateBar(reg);
+      if (e.data?.type === 'NEW_VERSION' && e.data.version !== APP_VERSION) showUpdateBar(reg, e.data.version);
     });
   }).catch(e => console.warn('SW', e));
 }

@@ -608,6 +608,8 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   let selectedText = null;
   let selectedShape = null;
   let sizeMode = false;
+  let draggingSymbol = false;
+  let lastPointerDown = null;
   let selectedNode = null;
   let selectedDim = null;
   let selectedMarker = null;
@@ -633,6 +635,16 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   el.className = 'draw';
   el.innerHTML = `<header class="hdr"><button type="button" class="ib" id="drawBack" aria-label="Zurück">←</button><h1 id="drawTitle"></h1></header>
     <div id="drawStage"><canvas id="drawCanvas"></canvas><div id="snapMark" hidden></div><button type="button" id="drawZoom" hidden aria-label="Zoom zurücksetzen">1:1</button>
+    <div id="symbolSize" class="symbol-size" hidden>
+      <button type="button" id="sym-smaller" aria-label="Symbol kleiner">−</button>
+      <input id="sym-size" type="range" min="35" max="220" step="1" aria-label="Symbolgröße">
+      <button type="button" id="sym-bigger" aria-label="Symbol größer">+</button>
+      <button type="button" id="sym-done">Fertig</button>
+    </div>
+    <div id="shapeBar" hidden>
+      <button type="button" id="btn-symbol-size">Größe</button>
+      <button type="button" id="btn-erase-shape">Symbol löschen</button>
+    </div>
     <div id="penBar">
       <button type="button" data-w="0.006">klein</button>
       <button type="button" data-w="0.012">mittel</button>
@@ -650,12 +662,6 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <button type="submit" class="btn primary">OK</button>
       <button type="button" id="drawDel" class="btn danger">Löschen</button>
     </form>
-    <div id="symbolSize" class="symbol-size" hidden>
-      <button type="button" id="sym-smaller" aria-label="Symbol kleiner">−</button>
-      <input id="sym-size" type="range" min="35" max="220" step="1" aria-label="Symbolgröße">
-      <button type="button" id="sym-bigger" aria-label="Symbol größer">+</button>
-      <button type="button" id="sym-done">Fertig</button>
-    </div>
     <div id="splitBar" hidden>
       <button type="button" id="split-mid">Mitte</button>
       <button type="button" id="split-measure">Maße</button>
@@ -670,10 +676,6 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <button type="submit" id="split-apply">Übernehmen</button>
     </form>
     <div id="edgePick" hidden></div>
-    <div id="shapeBar" hidden>
-      <button type="button" id="btn-symbol-size">Größe</button>
-      <button type="button" id="btn-erase-shape">Symbol löschen</button>
-    </div>
     <div id="lineDelete" hidden>
       <button type="button" id="btn-erase-one">Linie löschen</button>
       <button type="button" id="btn-erase-run" aria-pressed="false">Radierer</button>
@@ -720,6 +722,19 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     </div>`;
   root.appendChild(el);
   el.querySelector('#drawTitle').textContent = title;
+  const ver = document.createElement('span');
+  ver.className = 'sub';
+  ver.id = 'drawVer';
+  ver.textContent = window.__baudoku?.version ? window.__baudoku.version.replace('baudoku-', '') : '';
+  el.querySelector('#drawTitle').appendChild(ver);
+  el.addEventListener('pointerdown', (ev) => { lastPointerDown = ev.target; }, true);
+  el.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('button, input, label');
+    if (btn && lastPointerDown && !btn.contains(lastPointerDown)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+  }, true);
   const canvas = el.querySelector('#drawCanvas');
   const ctx = canvas.getContext('2d');
   const form = el.querySelector('#drawForm');
@@ -1382,7 +1397,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
         const dx = (p[0] - s.x) * kx;
         const dy = (p[1] - s.y) * ky;
         const vis = ((s.d || SYMBOL_LEGACY) / 2) * kx;
-        const reach = Math.max(vis + 10, LABELED_KINDS.has(s.kind) ? 28 : 22);
+        const reach = Math.max(vis + 8, isStamp(s.kind) ? 44 : 22);
         const d = Math.hypot(dx, dy);
         if (d <= reach && d < bd) { bd = d; best = s; }
       } else {
@@ -1673,7 +1688,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     ev.preventDefault();
     try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* Test-Events */ }
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    if (pointers.size >= 2) { beginPinch(); return; }
+    if (pointers.size >= 2) { if (active?.stamp) return; beginPinch(); return; }
     if (hands === 'hold' || hands === 'pinch') return;
     hands = 'draw';
     const p = norm(ev);
@@ -1742,7 +1757,10 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       selectedDim = null;
       selectedMarker = null;
       selectedStroke = null;
-      active = { tool: 'shape', id: s.id, mode: s.kind === 'arrow' ? (arrowPart(s, p) || 'shaft') : 'move', x: p[0], y: p[1], x0: p[0], y0: p[1], ox: s.x, oy: s.y, ox2: s.x2, oy2: s.y2, moved: false, origin: clone(doc) };
+      const stamp = isStamp(s.kind);
+      draggingSymbol = stamp;
+      canvas.style.touchAction = 'none';
+      active = { tool: 'shape', id: s.id, stamp, mode: s.kind === 'arrow' ? (arrowPart(s, p) || 'shaft') : 'move', x: p[0], y: p[1], x0: p[0], y0: p[1], ox: s.x, oy: s.y, ox2: s.x2, oy2: s.y2, moved: false, origin: clone(doc) };
       paint();
     };
     if (tool === 'dim') {
@@ -1884,7 +1902,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   });
   canvas.addEventListener('pointermove', (ev) => {
     if (pointers.has(ev.pointerId)) pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    if (hands === 'pinch' || pointers.size >= 2) {
+    if ((hands === 'pinch' || pointers.size >= 2) && !active?.stamp) {
       if (hands !== 'pinch') beginPinch();
       else pinchApply();
       return;
@@ -1966,21 +1984,21 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
         paint();
       }
     } else if (active.tool === 'shape') {
-      if (cssDist(active.x0, active.y0, p[0], p[1]) > 8) {
+      const s = (doc.shapes || []).find((x) => x.id === active.id);
+      if (s && active.stamp) {
         if (!active.moved && active.origin) rememberUndo(active.origin);
         active.moved = true;
-      }
-      if (active.moved) {
-        const s = (doc.shapes || []).find((x) => x.id === active.id);
+        const lift = px(12);
+        s.x = clamp(active.ox + (p[0] - active.x));
+        s.y = clamp(active.oy + (p[1] - active.y) - lift);
+        paint();
+      } else if (cssDist(active.x0, active.y0, p[0], p[1]) > 8) {
+        if (!active.moved && active.origin) rememberUndo(active.origin);
+        active.moved = true;
         if (s) {
           if (active.mode === 'tip') { s.x2 = p[0]; s.y2 = p[1]; }
           else if (active.mode === 'tail') { s.x = p[0]; s.y = p[1]; }
-          else if (isStamp(s.kind)) {
-            const spot = placeSymbolPoint(active.ox + (p[0] - active.x), active.oy + (p[1] - active.y) - px(46));
-            s.x = spot.x;
-            s.y = spot.y;
-            active.loupe = spot;
-          } else {
+          else {
             s.x = active.ox + (p[0] - active.x);
             s.y = active.oy + (p[1] - active.y);
             if (s.kind === 'arrow') { s.x2 = active.ox2 + (p[0] - active.x); s.y2 = active.oy2 + (p[1] - active.y); }
@@ -2156,6 +2174,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       selectedEdge = null;
       selectedText = null;
       detail = null;
+      sizeMode = false;
     } else if (act.tool === 'arrow') {
       const p = act.raw || [act.x0, act.y0];
       const dragged = cssDist(act.x0, act.y0, p[0], p[1]) > 14;
@@ -2172,7 +2191,10 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       selectedText = null;
       detail = 'shape';
       paint();
-    } else if ((act.tool === 'shape' || act.tool === 'shapesize') && act.moved) await persist();
+    } else if ((act.tool === 'shape' || act.tool === 'shapesize') && act.moved) {
+      draggingSymbol = false;
+      await persist();
+    }
     else if (act.tool === 'face' && act.moved) {
       const base = (doc.faceOffsets || []).find((f) => f.sig === act.sig) || { dx: 0, dy: 0 };
       await commit(setFaceOffset(doc, act.sig, (base.dx || 0) + act.dx, (base.dy || 0) + act.dy));
@@ -2203,7 +2225,9 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const tap = !down || movedPx <= 14;
     const placing = tool === 'rect' || tool === 'circle' || tool === 'arrow' || tool === 'dim' || tool === 'marker' || isStamp(tool);
     const doubleShape = !down || tool === 'pen' || tool === 'measure' ? null : down.shape;
-    if (tool !== 'erase' && !split && tap && !(placing && !doubleShape) && Date.now() - lastTapAt < 360 && Math.hypot(ev.clientX - lastTapX, ev.clientY - lastTapY) < 32) {
+    const symbolGesture = down?.shape && isStamp(down.shape.kind);
+    draggingSymbol = false;
+    if (!symbolGesture && tool !== 'erase' && !split && tap && !(placing && !doubleShape) && Date.now() - lastTapAt < 360 && Math.hypot(ev.clientX - lastTapX, ev.clientY - lastTapY) < 32) {
       const textHit = !down || tool === 'measure' || placing ? null : down.text;
       const shapeHit = doubleShape;
       const lineHit = down && !placing && tool !== 'text' ? down.line : null;
@@ -2424,17 +2448,23 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const s = selectedLabeled();
     if (s) resizeLabeled((s.d || 0.075) + 0.015);
   };
-  el.querySelector('#btn-symbol-size').onclick = () => {
+  const openSize = (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
     if (!selectedLabeled()) return;
     sizeMode = true;
     msg = 'Größe am Griff oder Regler ändern, dann Fertig.';
     paint();
   };
-  el.querySelector('#sym-done').onclick = () => {
+  const closeSize = (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
     sizeMode = false;
     msg = '';
     paint();
   };
+  el.querySelector('#btn-symbol-size').addEventListener('pointerup', openSize);
+  el.querySelector('#sym-done').addEventListener('pointerup', closeSize);
   const sizeSlider = el.querySelector('#sym-size');
   sizeSlider.addEventListener('pointerdown', () => { sizeBase = clone(doc); });
   sizeSlider.addEventListener('input', () => {
