@@ -59,6 +59,9 @@ try {
     if (tag === '390') await page.screenshot({ path: join(art, 'baudoku-symbol-klein-390.png') });
     if (tag === '390') await page.screenshot({ path: join(art, 'baudoku-symbol-neben-linie-390.png') });
     const before = neben.d;
+    assert.equal(await page.locator('#symbolSize').isHidden(), true, tag);
+    await page.locator('#btn-symbol-size').click();
+    await page.locator('#symbolSize').waitFor();
     for (let i = 0; i < 5; i++) await page.locator('#sym-bigger').click();
     await page.waitForFunction((d) => {
       const hit = window.__baudoku.draw.shapes().find((s) => s.kind === 'kamin' && Math.abs(s.x - 0.62) < 0.04);
@@ -66,7 +69,7 @@ try {
     }, before);
     if (tag === '390') await page.screenshot({ path: join(art, 'baudoku-symbol-gross-390.png') });
     const kill = await page.locator('#btn-erase-shape').boundingBox();
-    assert.ok(kill && kill.height >= 48, tag);
+    assert.ok(kill && kill.height >= 44, tag);
     if (tag === '390') await page.screenshot({ path: join(art, 'baudoku-symbol-loeschen-390.png') });
     const count = await page.evaluate(() => window.__baudoku.draw.shapes().length);
     await page.locator('#btn-erase-shape').click();

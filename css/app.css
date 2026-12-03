@@ -163,14 +163,16 @@ body:has(.me) .toast{top:calc(130px + var(--safe-t));bottom:auto}
 #drawZoom{position:absolute;top:8px;right:8px;z-index:6;min-width:56px;min-height:44px;padding:0 12px;border:0;border-radius:12px;background:#0b7285;color:#fff;font:800 1rem/1 system-ui,sans-serif}
 #drawZoom[hidden]{display:none!important}
 #snapMark[hidden]{display:none!important}
-#drawMsg{margin:0;max-height:64px;overflow:auto;background:#111;color:#ffd43b;font:600 12px/1.35 ui-monospace,monospace;padding:6px 8px;white-space:pre-wrap}
+#drawMsg{margin:0;max-height:48px;overflow:auto;background:#111;color:#ffd43b;font:600 12px/1.35 ui-monospace,monospace;padding:4px 8px;white-space:pre-wrap}
+#drawMsg:empty{display:none}
 #drawForm{display:flex;gap:6px;padding:6px;background:#24303a;align-items:center}
 #drawForm[hidden]{display:none!important}
 #drawForm input,#drawForm select{min-height:48px;font-size:1.05rem;border-radius:10px;border:0;padding:0 8px}
 #drawForm input{flex:1;min-width:0}
 .symbol-size{display:flex;gap:8px;align-items:center;padding:6px 8px;background:#24303a}
 .symbol-size[hidden]{display:none!important}
-.symbol-size button{min-width:48px;min-height:48px;border:0;border-radius:12px;background:#fff;color:#1f2933;font-size:1.6rem;font-weight:700}
+.symbol-size button{min-width:48px;min-height:44px;border:0;border-radius:12px;background:#fff;color:#1f2933;font-size:1.4rem;font-weight:700}
+#sym-done{font-size:1rem;background:#0b7285;color:#fff}
 .symbol-size input{flex:1;height:44px}
 #splitBar,#splitForm{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;background:#24303a}
 #splitBar[hidden],#splitForm[hidden]{display:none!important}
@@ -181,7 +183,11 @@ body:has(.me) .toast{top:calc(130px + var(--safe-t));bottom:auto}
 #splitForm input{flex:1;min-width:0;min-height:48px;border:0;border-radius:12px;padding:0 10px;font-size:1rem}
 #lineDelete{display:flex;gap:8px;padding:8px;background:#3b1212}
 #lineDelete[hidden]{display:none!important}
-#lineDelete button{flex:1;min-height:56px;border:0;border-radius:14px;background:#e03131;color:#fff;font-weight:800;font-size:1.05rem}
+#shapeBar{display:flex;gap:8px;padding:6px;background:#3b1212}
+#shapeBar[hidden]{display:none!important}
+#shapeBar button{flex:1;min-height:44px;border:0;border-radius:12px;background:#e03131;color:#fff;font-weight:800}
+#shapeBar button.on{background:#0b7285}
+#lineDelete button{flex:1;min-height:48px;border:0;border-radius:14px;background:#e03131;color:#fff;font-weight:800;font-size:1rem}
 #lineDelete button.on{background:#862e2e;outline:3px solid #fff}
 #lineDelete button:disabled{opacity:.45}
 #edgePick{display:flex;gap:8px;overflow-x:auto;padding:8px;background:#102029}
@@ -217,7 +223,10 @@ body:has(.me) .toast{top:calc(130px + var(--safe-t));bottom:auto}
 #penBar.pen #draw-dash{display:none}
 #penBar.ink [data-w]{display:none}
 #drawDock{flex:none;max-height:48vh;overflow:auto;background:#1f2933;padding-bottom:var(--safe-b)}
+#draw-grip{width:100%;min-height:48px;border:0;background:#0b7285;color:#fff;font-weight:800;font-size:1rem}
+#draw-grip[hidden]{display:none!important}
 .draw-history{display:flex;gap:6px;padding:6px 6px 0;background:#1f2933}
+.draw-history[hidden]{display:none!important}
 .draw-history button{flex:1;min-height:54px;border:0;border-radius:12px;background:#2f3b47;color:#fff;font-weight:800;font-size:.78rem;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:pointer;padding:4px}
 .draw-history button span{font-size:1.35rem;line-height:1}
 .draw-history button.on{background:var(--accent)}
@@ -229,7 +238,8 @@ body:has(.me) .toast{top:calc(130px + var(--safe-t));bottom:auto}
 .draw-tools{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;padding:6px;background:#1f2933}
 .draw-tools[hidden],.draw-keep[hidden]{display:none!important}
 .draw-keep{display:flex;gap:6px;padding:6px;background:#1f2933}
-.draw-keep button{flex:1;min-height:48px;border:0;border-radius:12px;background:#2f3b47;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer}
+.draw-keep button{flex:1;min-height:44px;border:0;border-radius:12px;background:#2f3b47;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer}
+#draw-active{flex:1.2;min-height:44px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800}
 .draw-keep button span{font-size:1.3rem}
 .draw-tools button{min-height:48px;border:0;border-radius:12px;background:#2f3b47;color:#fff;font-size:.82rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer}
 .sk-row{display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line,#e6eaee)}

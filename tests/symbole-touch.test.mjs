@@ -131,6 +131,7 @@ try {
     assert.equal(gully.d, 0.035);
     assert.equal(shapes.find((s) => s.kind === 'sekurant').color, '#2b8a3e');
     const before = shapes.find((s) => s.kind === 'fenster').d;
+    await page.locator('#btn-symbol-size').click();
     const bigger = await page.locator('#sym-bigger').boundingBox();
     assert.ok(bigger && bigger.height >= 44);
     for (let i = 0; i < 4; i++) await page.locator('#sym-bigger').click();

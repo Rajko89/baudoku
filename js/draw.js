@@ -607,6 +607,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   let selectedEdge = null;
   let selectedText = null;
   let selectedShape = null;
+  let sizeMode = false;
   let selectedNode = null;
   let selectedDim = null;
   let selectedMarker = null;
@@ -653,6 +654,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <button type="button" id="sym-smaller" aria-label="Symbol kleiner">−</button>
       <input id="sym-size" type="range" min="35" max="220" step="1" aria-label="Symbolgröße">
       <button type="button" id="sym-bigger" aria-label="Symbol größer">+</button>
+      <button type="button" id="sym-done">Fertig</button>
     </div>
     <div id="splitBar" hidden>
       <button type="button" id="split-mid">Mitte</button>
@@ -668,14 +670,18 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <button type="submit" id="split-apply">Übernehmen</button>
     </form>
     <div id="edgePick" hidden></div>
+    <div id="shapeBar" hidden>
+      <button type="button" id="btn-symbol-size">Größe</button>
+      <button type="button" id="btn-erase-shape">Symbol löschen</button>
+    </div>
     <div id="lineDelete" hidden>
       <button type="button" id="btn-erase-one">Linie löschen</button>
-      <button type="button" id="btn-erase-shape" hidden>Symbol löschen</button>
       <button type="button" id="btn-erase-run" aria-pressed="false">Radierer</button>
       <button type="button" id="btn-erase-part" hidden>Gebäudeteil löschen</button>
     </div>
     <div id="drawCtx"></div>
     <div id="drawDock">
+    <button type="button" id="draw-grip" aria-expanded="true">▾ Werkzeuge zuklappen</button>
     <div class="draw-history">
       <button type="button" id="draw-undo"><span>↩</span>Rückgängig</button>
       <button type="button" id="draw-redo"><span>↪</span>Wiederholen</button>
@@ -707,6 +713,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     </div>
     <div class="draw-keep" hidden>
       <button type="button" id="draw-unfold" aria-label="Werkzeuge einblenden"><span>▴</span>Werkzeuge</button>
+      <b id="draw-active">Linie</b>
       <button type="button" id="draw-home"><span>←</span>Zurück</button>
       <button type="button" id="draw-save">Speichern</button>
     </div>
@@ -911,6 +918,8 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     if (zoomBtn) zoomBtn.hidden = Math.abs(userZoom - 1) < 0.02;
     if (photoBtn) { photoBtn.querySelector('b').textContent = hidePhoto ? 'Foto an' : 'Foto aus'; photoBtn.classList.toggle('on', hidePhoto); }
     ['pen', 'line', 'erase', 'free', 'edit', 'text', 'measure', 'area', 'rect', 'circle', 'arrow', 'dim', 'marker'].forEach((t) => el.querySelector('#draw-' + t).classList.toggle('on', tool === t));
+    const activeName = el.querySelector('#draw-active');
+    if (activeName) activeName.textContent = toolLabel(tool);
     el.querySelector('#draw-symbols').classList.toggle('on', symbolsOpen);
     const symbolBar = el.querySelector('#symbolBar');
     if (symbolBar) {
@@ -941,12 +950,21 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       nameBox.innerHTML = lineOn ? labelChoices(lineOn.name || '', 'data-line-name') : '';
     }
     const sizeBox = el.querySelector('#symbolSize');
-    const sized = (doc.shapes || []).find((s) => s.id === selectedShape && LABELED_KINDS.has(s.kind));
+    const sized = sizeMode ? (doc.shapes || []).find((s) => s.id === selectedShape && LABELED_KINDS.has(s.kind)) : null;
     if (sizeBox) {
       sizeBox.hidden = !sized;
       const slider = sizeBox.querySelector('#sym-size');
       if (sized && slider && document.activeElement !== slider) slider.value = String(Math.round((sized.d || 0.075) * 1000));
     }
+    const shapeBar = el.querySelector('#shapeBar');
+    if (shapeBar) {
+      const labeled = (doc.shapes || []).find((s) => s.id === selectedShape && LABELED_KINDS.has(s.kind));
+      shapeBar.hidden = !selectedShape;
+      const sizeBtn = shapeBar.querySelector('#btn-symbol-size');
+      if (sizeBtn) { sizeBtn.hidden = !labeled; sizeBtn.classList.toggle('on', !!(labeled && sizeMode)); }
+    }
+    const msgBox = el.querySelector('#drawMsg');
+    if (msgBox) msgBox.hidden = !msg;
     el.querySelector('#drawMsg').textContent = msg;
     const ctxBar = el.querySelector('#drawCtx');
     ctxBar.innerHTML = [
@@ -998,13 +1016,11 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     if (lineDelete) {
       const part = el.querySelector('#btn-erase-part');
       const one = el.querySelector('#btn-erase-one');
-      const shapeBtn = el.querySelector('#btn-erase-shape');
       const run = el.querySelector('#btn-erase-run');
       const ids = selectedEdge ? connectedEdgeIds(doc, selectedEdge) : [];
       const showPart = ids.length > 1 && ids.length < (doc.edges || []).length;
-      lineDelete.hidden = !selectedEdge && !selectedShape && tool !== 'erase';
+      lineDelete.hidden = !selectedEdge && tool !== 'erase';
       if (one) one.disabled = !(selectedEdge || selectedStroke);
-      if (shapeBtn) shapeBtn.hidden = !selectedShape;
       if (run) { run.classList.toggle('on', eraseRun); run.setAttribute('aria-pressed', eraseRun ? 'true' : 'false'); }
       if (part) part.hidden = !showPart;
     }
@@ -1156,7 +1172,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       if (LABELED_KINDS.has(s.kind)) {
         const rr = (s.d || 0.075) / 2 * view.iw * view.s;
         paintLabeled(ctx2, s, X(s.x), Y(s.y), rr, selectedShape === s.id, z);
-        if (selectedShape === s.id) paintSizeGrip(ctx2, X(s.x), Y(s.y), rr, z);
+        if (sizeMode && selectedShape === s.id) paintSizeGrip(ctx2, X(s.x), Y(s.y), rr, z);
         continue;
       }
       if (ICON_KINDS.has(s.kind)) {
@@ -1340,6 +1356,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     return 'shaft';
   }
   function hitLabeledGrip(p) {
+    if (!sizeMode) return null;
     const s = (doc.shapes || []).find((x) => x.id === selectedShape && LABELED_KINDS.has(x.kind));
     if (!s) return null;
     const kx = pxPerNorm() || 1;
@@ -1461,6 +1478,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     selectedMarker = null;
     selectedStroke = null;
     detail = null;
+    sizeMode = false;
   }
   async function persist() {
     const strokes = legacyStrokes(doc);
@@ -1717,6 +1735,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const t = hitText(p);
     const shapeHit = hitShape(p);
     const grabShape = (s) => {
+      if (s.id !== selectedShape) sizeMode = false;
       selectedShape = s.id;
       selectedEdge = null;
       selectedText = null;
@@ -2405,6 +2424,17 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const s = selectedLabeled();
     if (s) resizeLabeled((s.d || 0.075) + 0.015);
   };
+  el.querySelector('#btn-symbol-size').onclick = () => {
+    if (!selectedLabeled()) return;
+    sizeMode = true;
+    msg = 'Größe am Griff oder Regler ändern, dann Fertig.';
+    paint();
+  };
+  el.querySelector('#sym-done').onclick = () => {
+    sizeMode = false;
+    msg = '';
+    paint();
+  };
   const sizeSlider = el.querySelector('#sym-size');
   sizeSlider.addEventListener('pointerdown', () => { sizeBase = clone(doc); });
   sizeSlider.addEventListener('input', () => {
@@ -2576,11 +2606,21 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   }
   let toolsOpen = true;
   try { toolsOpen = localStorage.getItem(TOOLS_KEY) !== 'closed'; } catch (e) { /* privater Modus */ }
+  function toolLabel(kind) {
+    const hit = SYMBOL_BUTTONS.find(([k]) => k === kind);
+    if (hit) return hit[1];
+    return { pen: 'Stift', line: 'Linie', erase: 'Linie löschen', free: 'Freie Linie', edit: 'Bearbeiten', rect: 'Quadrat', circle: 'Kreis', measure: 'Maß', dim: 'Maßkette', marker: 'Marker', scale: 'Maßstab', area: 'Fläche', text: 'Text' }[kind] || 'Werkzeug';
+  }
   function applyDock() {
     el.querySelector('.draw-tools').hidden = !toolsOpen;
+    el.querySelector('.draw-history').hidden = !toolsOpen;
     el.querySelector('.draw-keep').hidden = toolsOpen;
+    const grip = el.querySelector('#draw-grip');
+    if (grip) { grip.hidden = !toolsOpen; grip.setAttribute('aria-expanded', toolsOpen ? 'true' : 'false'); }
     const fold = el.querySelector('#draw-fold');
     if (fold) fold.setAttribute('aria-expanded', toolsOpen ? 'true' : 'false');
+    const activeName = el.querySelector('#draw-active');
+    if (activeName) activeName.textContent = toolLabel(tool);
   }
   function setToolsOpen(open) {
     toolsOpen = !!open;
@@ -2588,6 +2628,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     applyDock();
     paint();
   }
+  el.querySelector('#draw-grip').onclick = () => setToolsOpen(false);
   el.querySelector('#draw-fold').onclick = () => setToolsOpen(false);
   el.querySelector('#draw-unfold').onclick = () => setToolsOpen(true);
   el.querySelector('#draw-home').onclick = () => onBack();
