@@ -1,6 +1,6 @@
 // Baudoku – Hauptanwendung (Views, Router)
 import * as db from './db.js';
-import { $, $$, esc, uid, fmtDate, fmtDateTime, fmtNum, fmtCoord, fmtBytes, isoDate, parseNum, toast, modal, confirmDlg, loadImg, canvasToBlob, downloadBlob, shareOrDownload, shareOrDownloadMany, safeName, HEADER_COLORS } from './util.js';
+import { $, $$, esc, uid, fmtDate, noteStamp, fmtNum, fmtCoord, fmtBytes, isoDate, parseNum, toast, modal, confirmDlg, loadImg, canvasToBlob, downloadBlob, shareOrDownload, shareOrDownloadMany, safeName, HEADER_COLORS } from './util.js';
 import { startGeo, stopGeo, getFix, onGeo, geoState, reverseGeocode, processImage, liveCamera, photoWhen } from './media.js';
 import { readExif } from './exif.js';
 import { emptyMeasure, measureValue, planeSummary } from './geom.js';
@@ -13,7 +13,7 @@ import { sketchProposals, importLegacyStrokes, importLegacySketch, legacyStrokes
 import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, luftbildAusschnitt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, ohneQuellenhinweis } from './kataster.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.8.4';
+const APP_VERSION = 'baudoku-v1.8.5';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -335,7 +335,7 @@ async function viewProject(pid, tab, q) {
       <select class="inp" id="nph" style="margin-top:8px">${opts}</select>
       <button class="btn primary block" id="nsave" style="margin-top:8px">Notiz speichern</button></div>
       <div id="nlist">${notes.map(n => { const ph = photos.find(x => x.id === n.photoId);
-        return `<div class="card note"><div class="nh"><span class="small"><b>${fmtDateTime(n.created)}</b>${n.updated && n.updated - n.created > 60000 ? ' · bearb. ' + fmtDateTime(n.updated) : ''}${ph ? ` · Foto ${no.get(ph.id)}` : ''}</span>
+        return `<div class="card note"><div class="nh"><span class="small"><b>${noteStamp(n.created, n.updated)}</b>${ph ? ` · Foto ${no.get(ph.id)}` : ''}</span>
         <span>${ph ? `<span class="nt" data-nav="#/photo/${ph.id}" style="display:inline-block;vertical-align:middle;background-image:url(${url(ph.thumb)})"></span>` : ''}<button class="ib" style="color:var(--dark)" data-edit="${n.id}" aria-label="Bearbeiten">✎</button></span></div>${esc(n.text)}</div>`; }).join('') || '<div class="empty">Noch keine Notizen.</div>'}</div>`;
     $('#nsave').onclick = async () => { const t = $('#nt').value.trim(); if (!t) return toast('Notiz ist leer'); await db.put('notes', { id: uid(), projectId: pid, created: Date.now(), updated: Date.now(), text: t, photoId: $('#nph').value || null }); await touchProject(pid); toast('Notiz gespeichert'); history.replaceState(null, '', `#/p/${pid}?tab=notes`); reload(); };
     $$('[data-edit]').forEach(b => b.onclick = async () => {
@@ -502,7 +502,7 @@ async function viewPhoto(id) {
   const items = ph.measure?.items || [];
   APP.innerHTML = header(`Foto ${i + 1} / ${all.length}`, { back: `#/p/${ph.projectId}?tab=photos`, sub: p?.name, right: `<button class="ib" ${prev ? `data-nav="#/photo/${prev.id}"` : 'disabled'} aria-label="Vorheriges">‹</button><button class="ib" ${next ? `data-nav="#/photo/${next.id}"` : 'disabled'} aria-label="Nächstes">›</button>` }) +
     `<main><img class="photo-full" id="pimg" src="${url(ph.stamped)}" alt="Foto">
-    ${notes.length ? `<div class="card photo-notes" id="photoNotes"><b>Notiz am Foto</b>${notes.map(n => `<div class="note"><b>${fmtDateTime(n.created)}</b><br>${esc(n.text)}</div>`).join('')}</div>` : ''}
+    ${notes.length ? `<div class="card photo-notes" id="photoNotes"><b>Notiz am Foto</b>${notes.map(n => `<div class="note"><b>${noteStamp(n.created, n.updated)}</b><br>${esc(n.text)}</div>`).join('')}</div>` : ''}
     <div class="grid2" style="margin-top:8px"><button class="btn primary" id="sharePh">Teilen</button><button class="btn" id="dl">Herunterladen</button></div>
     <button class="btn primary block" id="drawOpen" style="margin-top:8px">✎ Zeichnen${ph.markup?.strokes?.length ? ` (${ph.markup.strokes.length})` : ''}</button>
     <div class="row" style="margin:8px 0"><button class="btn sm" data-v="stamped">Mit Stempel</button><button class="btn sm" data-v="original">Original</button></div>

@@ -1,5 +1,5 @@
 // GPS, Reverse-Geocoding, Zeit-/Ortsstempel, Live-Kamera
-import { fmtDate, fmtTime, fmtDateTime, fmtCoord, fmtNum, loadImg, canvasToBlob, esc, toast } from './util.js';
+import { fmtDate, fmtTime, fmtCoord, fmtNum, loadImg, canvasToBlob, esc, toast } from './util.js';
 
 /* ---------- GPS ---------- */
 let last = null, watchId = null, lastErr = '';
@@ -55,10 +55,9 @@ export function captureHidesTime(photo, settings) {
   if (photo?.source === 'dop') return true;
   return (photo?.source === 'camera' || photo?.source === 'live') && !settings?.stampTime;
 }
-export function photoWhen(photo, settings, seconds = false) {
+export function photoWhen(photo) {
   if (photo?.time == null || photo.time === '') return '';
-  if (captureHidesTime(photo, settings)) return fmtDate(photo.time);
-  return seconds ? fmtDateTime(photo.time, true) : fmtDateTime(photo.time);
+  return fmtDate(photo.time);
 }
 export function stampLines(meta) {
   const lines = [];

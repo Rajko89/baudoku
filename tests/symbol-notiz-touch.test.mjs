@@ -1,0 +1,115 @@
+import { createRequire } from 'node:module';
+const require = createRequire('/tmp/baudoku-test/package.json');
+const { chromium } = require('playwright-core');
+import { spawn } from 'node:child_process';
+import { mkdirSync, rmSync, symlinkSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const art = '/opt/cursor/artifacts';
+mkdirSync(art, { recursive: true });
+const port = 8868;
+const serveRoot = '/tmp/baudoku-serve-symbol-notiz';
+mkdirSync(serveRoot, { recursive: true });
+rmSync(join(serveRoot, 'baudoku'), { recursive: true, force: true });
+symlinkSync(root, join(serveRoot, 'baudoku'));
+const child = spawn('python3', ['-m', 'http.server', String(port), '--bind', '127.0.0.1'], { cwd: serveRoot, stdio: 'ignore' });
+const base = `http://127.0.0.1:${port}/baudoku/`;
+await new Promise((r) => setTimeout(r, 250));
+const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+
+try {
+  for (const [tag, viewport] of [['390', { width: 390, height: 844 }], ['820', { width: 820, height: 1180 }]]) {
+    const page = await browser.newPage({ viewport, locale: 'de-DE', hasTouch: true });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(base);
+    await page.locator('button', { hasText: 'Neues Projekt' }).click();
+    await page.locator('input[name="name"]').fill('Symbole ' + tag);
+    await page.locator('#pf button[type="submit"]').click();
+    await page.locator('button[data-tab="sketches"]').click();
+    await page.locator('#newSheet').click();
+    await page.locator('.modal input[name="title"]').fill('Blatt ' + tag);
+    await page.locator('.modal button[type="submit"]').click();
+    await page.waitForFunction(() => window.__baudoku.draw && document.querySelector('#drawCanvas')?.getBoundingClientRect().height > 80);
+    const at = (nx, ny) => page.evaluate(([x, y]) => window.__baudoku.draw.clientPoint(x, y), [nx, ny]);
+    const gesture = async (pts) => {
+      const c = page.locator('#drawCanvas');
+      const fire = (type, p) => c.dispatchEvent(type, { clientX: p.x, clientY: p.y, pointerId: 1, pointerType: 'touch', bubbles: true, button: 0, buttons: type === 'pointerup' ? 0 : 1 });
+      await fire('pointerdown', pts[0]);
+      for (const p of pts.slice(1)) await fire('pointermove', p);
+      await fire('pointerup', pts[pts.length - 1]);
+    };
+    await page.locator('#draw-line').click();
+    await gesture([await at(0.12, 0.42), await at(0.88, 0.42)]);
+    await gesture([await at(0.3, 0.42), await at(0.3, 0.5)]);
+    await page.locator('#draw-symbols').click();
+    await page.locator('#symbolBar button', { hasText: 'Kamin' }).click();
+    await page.locator('#draw-symbol-snap').scrollIntoViewIfNeeded();
+    assert.equal(await page.locator('#draw-symbol-snap').getAttribute('aria-pressed'), 'false', tag);
+    const ziel = await at(0.62, 0.58);
+    await gesture([ziel]);
+    const placed = await page.evaluate(() => window.__baudoku.draw.shapes().filter((s) => s.kind === 'kamin'));
+    const neben = placed.find((s) => Math.abs(s.x - 0.62) < 0.04);
+    assert.ok(neben, tag + ' ' + JSON.stringify(placed));
+    assert.ok(Math.abs(neben.y - 0.58) < 0.03, tag + ' y ' + neben.y);
+    assert.equal(neben.d, 0.035, tag);
+    if (tag === '390') await page.screenshot({ path: join(art, 'baudoku-symbol-klein-390.png') });
+    if (tag === '390') await page.screenshot({ path: join(art, 'baudoku-symbol-neben-linie-390.png') });
+    const before = neben.d;
+    for (let i = 0; i < 5; i++) await page.locator('#sym-bigger').click();
+    await page.waitForFunction((d) => {
+      const hit = window.__baudoku.draw.shapes().find((s) => s.kind === 'kamin' && Math.abs(s.x - 0.62) < 0.04);
+      return hit && hit.d > d;
+    }, before);
+    if (tag === '390') await page.screenshot({ path: join(art, 'baudoku-symbol-gross-390.png') });
+    const kill = await page.locator('#btn-erase-shape').boundingBox();
+    assert.ok(kill && kill.height >= 48, tag);
+    if (tag === '390') await page.screenshot({ path: join(art, 'baudoku-symbol-loeschen-390.png') });
+    const count = await page.evaluate(() => window.__baudoku.draw.shapes().length);
+    await page.locator('#btn-erase-shape').click();
+    await page.waitForFunction((n) => window.__baudoku.draw.shapes().length === n - 1, count);
+    await page.locator('#draw-undo').click();
+    await page.waitForFunction((n) => window.__baudoku.draw.shapes().length === n, count);
+    await page.locator('#draw-erase').scrollIntoViewIfNeeded();
+    await page.locator('#draw-erase').click();
+    await page.locator('#btn-erase-run').click();
+    await gesture([await at(0.62, 0.58)]);
+    await page.waitForFunction((n) => window.__baudoku.draw.shapes().length === n - 1, count);
+    await page.locator('#draw-undo').click();
+    await page.waitForFunction((n) => window.__baudoku.draw.shapes().length === n, count);
+    await page.locator('#draw-measure').click();
+    await page.locator('#edgePick button').first().click();
+    await page.locator('#drawInput').fill('0,35');
+    await page.locator('#drawForm button[type="submit"]').click();
+    await page.waitForFunction(() => window.__baudoku.draw.edgeEnds().some((e) => e.m != null && e.m < 1));
+    if (tag === '390') await page.screenshot({ path: join(art, 'baudoku-kurzmass-390.png') });
+    assert.deepEqual(errors, []);
+    await page.locator('#drawBack').click();
+    await page.locator('button[data-tab="notes"]').click();
+    await page.locator('#nt').fill('Attika prüfen');
+    await page.locator('#nsave').click();
+    await page.locator('#nlist .note').first().waitFor();
+    await page.evaluate(async () => {
+      const notes = await window.__baudoku.db.all('notes');
+      const n = notes[0];
+      n.updated = n.created + 120000;
+      await window.__baudoku.db.put('notes', n);
+    });
+    await page.evaluate(() => { location.hash = location.hash; });
+    await page.reload();
+    await page.locator('button[data-tab="notes"]').click();
+    await page.locator('#nlist .note').first().waitFor();
+    const stamp = await page.locator('#nlist .note .small b').first().innerText();
+    assert.match(stamp, /03\.|0\d\.12\.2026/);
+    assert.equal(/\d{2}:\d{2}/.test(stamp), false, stamp);
+    assert.match(stamp, /bearb\./);
+    if (tag === '390') await page.screenshot({ path: join(art, 'baudoku-notizen-390.png') });
+    await page.close();
+  }
+} finally {
+  await browser.close();
+  child.kill();
+}

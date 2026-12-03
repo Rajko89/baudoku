@@ -52,6 +52,98 @@ export function snapTarget(doc, x, y, radius, ignoreNodeId) {
   }
   return best;
 }
+export function snapSymbolPoint(doc, x, y, radius) {
+  let best = null;
+  let bd = radius;
+  for (const n of doc.nodes || []) {
+    const d = Math.hypot(n.x - x, n.y - y);
+    if (d <= bd) { bd = d; best = { x: n.x, y: n.y, kind: 'node' }; }
+  }
+  for (const e of doc.edges || []) {
+    const a = nodeById(doc, e.a), b = nodeById(doc, e.b);
+    if (!a || !b) continue;
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1;
+    let t = ((x - a.x) * dx + (y - a.y) * dy) / l2;
+    t = Math.max(0, Math.min(1, t));
+    const px = a.x + t * dx, py = a.y + t * dy;
+    const d = Math.hypot(px - x, py - y);
+    if (d <= bd) { bd = d; best = { x: px, y: py, kind: 'edge' }; }
+  }
+  return best;
+}
+function polyOf(box) {
+  const c = Math.cos(box.ang), s = Math.sin(box.ang);
+  const hw = box.w / 2, hh = box.h / 2;
+  return [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([px, py]) => [box.cx + px * c - py * s, box.cy + px * s + py * c]);
+}
+function polysOverlap(a, b) {
+  const axes = [];
+  const add = (poly) => {
+    for (let i = 0; i < poly.length; i++) {
+      const n = poly[(i + 1) % poly.length];
+      const dx = n[0] - poly[i][0], dy = n[1] - poly[i][1];
+      const len = Math.hypot(dx, dy) || 1;
+      axes.push([-dy / len, dx / len]);
+    }
+  };
+  add(a); add(b);
+  for (const [ax, ay] of axes) {
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    for (const [px, py] of a) { const p = px * ax + py * ay; if (p < a0) a0 = p; if (p > a1) a1 = p; }
+    for (const [px, py] of b) { const p = px * ax + py * ay; if (p < b0) b0 = p; if (p > b1) b1 = p; }
+    if (a1 < b0 - 0.5 || b1 < a0 - 0.5) return false;
+  }
+  return true;
+}
+export function layoutMeasureLabels(items) {
+  const placed = (items || []).filter((it) => it && it.text).map((it, index) => {
+    const dx = it.x2 - it.x1, dy = it.y2 - it.y1;
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len;
+    let ang = Math.atan2(uy, ux);
+    if (ang > Math.PI / 2 || ang < -Math.PI / 2) ang += Math.PI;
+    const px = -Math.sin(ang), py = Math.cos(ang);
+    const short = (it.textWidth || 0) > len * 0.9;
+    const font = it.font || 14;
+    const textAng = short ? 0 : ang;
+    return {
+      ...it, len, px, py, ang: textAng, short, font,
+      mx: (it.x1 + it.x2) / 2, my: (it.y1 + it.y2) / 2,
+      side: index % 2 === 0 ? 1 : -1,
+      dist: short ? Math.max(font + 14, 22) : font * 0.85 + 6,
+    };
+  });
+  const boxOf = (p) => polyOf({
+    cx: p.mx + p.px * p.side * p.dist,
+    cy: p.my + p.py * p.side * p.dist,
+    w: (p.textWidth || p.font) + 8,
+    h: p.font + 8,
+    ang: p.ang,
+  });
+  for (let pass = 0; pass < 10; pass++) {
+    let hit = false;
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        if (!polysOverlap(boxOf(placed[i]), boxOf(placed[j]))) continue;
+        hit = true;
+        const mover = placed[i].len <= placed[j].len ? placed[i] : placed[j];
+        mover.dist += 10;
+        if (mover.dist > 72) { mover.side *= -1; mover.dist = Math.max(mover.font + 14, 22); }
+      }
+    }
+    if (!hit) break;
+  }
+  return placed.map((p) => ({
+    id: p.id,
+    x: p.mx + p.px * p.side * p.dist,
+    y: p.my + p.py * p.side * p.dist,
+    ang: p.ang,
+    text: p.text,
+    font: p.font,
+    color: p.color,
+    leader: p.short || p.dist > p.font * 1.6 ? { x: p.mx, y: p.my } : null,
+  }));
+}
 
 function splitEdge(doc, edgeId, x, y) {
   const e = edgeById(doc, edgeId);

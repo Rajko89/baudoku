@@ -7,7 +7,7 @@ import {
   emptyDoc, addLine, addStroke, addText, editText, moveText, deleteText, setMeasure, setEdgeStyle, toggleRight, setParallel,
   snapTarget, importLegacyStrokes, importLegacySketch, legacyStrokes,
   nodeById, edgeById, fmtNum, evaluateFaces, faceEvalAt, angleSnap, rightAtJoin, moveNode, moveEdge, setFaceOffset, suggestMeters, splitEdgeAtMany, parseSplitInput,
-  constrainEndpoint, placeEndpoint, deleteEdge, deleteConnected, connectedEdgeIds, splitEdgeAt, moveSplitPoint, isSplitNode, setEdgeName, edgeTitle, namedMeasure, addShape, patchShape, deleteShape, deleteStroke, symbolBox, fitSymbols, arrowSpan, uprightAngle, snapAngle, arrowLabelPlace,
+  constrainEndpoint, placeEndpoint, deleteEdge, deleteConnected, connectedEdgeIds, splitEdgeAt, moveSplitPoint, isSplitNode, setEdgeName, edgeTitle, namedMeasure, addShape, patchShape, deleteShape, deleteStroke, symbolBox, fitSymbols, arrowSpan, uprightAngle, snapAngle, arrowLabelPlace, snapSymbolPoint, layoutMeasureLabels,
   addDim, patchDim, deleteDim, setScaleFromDim, addMarker, patchMarker, deleteMarker,
 } from './plan.js';
 
@@ -71,16 +71,23 @@ export const LINE_COLORS = [
 const ICON_KINDS = new Set(['damage', 'leak', 'water', 'gutter', 'penetration', 'mark']);
 export const LABELED_SYMBOLS = {
   gully: { label: 'Gully', shape: 'circle' },
-  luefter: { label: 'Lüfter', shape: 'circle', color: '#e03131', mark: 'slash', d: 0.048 },
+  luefter: { label: 'Lüfter', shape: 'circle', color: '#e03131', mark: 'slash' },
   sekurant: { label: 'Sekurant', shape: 'circle', color: '#2b8a3e' },
   kamin: { label: 'Kamin', shape: 'rect', mark: 'K' },
   lichtkuppel: { label: 'Lichtkuppel', shape: 'rect', mark: 'LK' },
   fenster: { label: 'Fenster', shape: 'rect' },
 };
+export const SYMBOL_MIN = 0.035;
+export const SYMBOL_LEGACY = 0.075;
 export function clampSymbolSize(d) {
   const n = +d;
-  if (!isFinite(n)) return 0.075;
-  return Math.round(Math.min(0.22, Math.max(0.035, n)) * 1000) / 1000;
+  if (!isFinite(n)) return SYMBOL_LEGACY;
+  return Math.round(Math.min(0.22, Math.max(SYMBOL_MIN, n)) * 1000) / 1000;
+}
+export function labeledMarkFont(side, mark) {
+  const text = String(mark || '');
+  const ratio = text.length > 1 ? 0.46 : 0.62;
+  return Math.max(1, side * ratio);
 }
 const LABELED_KINDS = new Set(Object.keys(LABELED_SYMBOLS));
 function isStamp(kind) { return ICON_KINDS.has(kind) || LABELED_KINDS.has(kind); }
@@ -332,14 +339,14 @@ function paintLabeled(ctx, s, x, y, r, selected, z = 1) {
   const color = s.color || spec.color || '#111111';
   ctx.strokeStyle = color;
   ctx.fillStyle = color;
-  ctx.lineWidth = Math.max(1.6, 1.8 * z);
+  const cr = r * 0.72;
+  ctx.lineWidth = Math.max(1.25, Math.min(2.1 * z, cr * 0.22));
   if (spec.shape === 'circle') {
-    const cr = r * 0.7;
     ctx.beginPath();
     ctx.arc(x, y, cr, 0, Math.PI * 2);
     ctx.stroke();
     if (spec.mark === 'slash') {
-      const ext = cr * 1.16;
+      const ext = cr * 1.18;
       const u = ext / Math.SQRT2;
       ctx.beginPath();
       ctx.moveTo(x - u, y + u);
@@ -347,13 +354,19 @@ function paintLabeled(ctx, s, x, y, r, selected, z = 1) {
       ctx.stroke();
     }
   } else {
-    const side = r * 1.2;
+    const side = r * 1.25;
     ctx.strokeRect(x - side / 2, y - side / 2, side, side);
     if (spec.mark && spec.mark !== 'slash') {
-      ctx.font = `700 ${Math.max(8, side * 0.42)}px sans-serif`;
+      let font = labeledMarkFont(side, spec.mark);
+      ctx.font = `700 ${font}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(spec.mark, x, y + 0.5);
+      const tw = ctx.measureText(spec.mark).width;
+      if (tw > side * 0.86) {
+        font *= (side * 0.86) / tw;
+        ctx.font = `700 ${font}px sans-serif`;
+      }
+      ctx.fillText(spec.mark, x, y + font * 0.04);
     }
   }
   ctx.restore();
@@ -421,6 +434,58 @@ function paintLegend(ctx, doc, x, y, w, h, z = 1) {
   });
   ctx.restore();
 }
+function edgeLabelText(e, ann) {
+  const title = e.quiet ? '' : edgeTitle(e);
+  const named = e.quiet ? '' : namedMeasure(e);
+  let measure = '';
+  let color = MEASURE;
+  if (e.quiet) measure = quietMeasure(e);
+  else if (named || (e.measure && e.measure.source !== 'derived')) measure = named || `${fmtNum(e.measure.value)} ${e.measure.unit || 'm'}`;
+  else {
+    const note = (ann || []).find((n) => n.id === e.id);
+    if (note?.derived) { measure = '(' + note.text + ')'; color = '#868e96'; }
+  }
+  const text = [title, measure].filter(Boolean).join(' ');
+  return text ? { text, color } : null;
+}
+function paintMeasureLabels(ctx, doc, X, Y, ann, fontPx) {
+  const items = [];
+  ctx.save();
+  ctx.font = `700 ${fontPx}px sans-serif`;
+  for (const e of doc.edges || []) {
+    const a = nodeById(doc, e.a), b = nodeById(doc, e.b);
+    if (!a || !b) continue;
+    const lab = edgeLabelText(e, ann);
+    if (!lab) continue;
+    items.push({
+      id: e.id, x1: X(a.x), y1: Y(a.y), x2: X(b.x), y2: Y(b.y),
+      text: lab.text, textWidth: ctx.measureText(lab.text).width, font: fontPx, color: lab.color,
+    });
+  }
+  ctx.restore();
+  for (const lab of layoutMeasureLabels(items)) {
+    if (lab.leader) {
+      ctx.beginPath();
+      ctx.moveTo(lab.leader.x, lab.leader.y);
+      ctx.lineTo(lab.x, lab.y);
+      ctx.strokeStyle = '#8d9aa6';
+      ctx.lineWidth = Math.max(1, fontPx / 14);
+      ctx.stroke();
+    }
+    ctx.save();
+    ctx.translate(lab.x, lab.y);
+    ctx.rotate(lab.ang);
+    ctx.font = `700 ${lab.font}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = Math.max(3, fontPx / 4);
+    ctx.strokeStyle = '#fff';
+    ctx.strokeText(lab.text, 0, 0);
+    ctx.fillStyle = lab.color || MEASURE;
+    ctx.fillText(lab.text, 0, 0);
+    ctx.restore();
+  }
+}
 function paintSizeGrip(ctx, x, y, r, z = 1) {
   const gr = Math.max(12, 13 * z);
   ctx.save();
@@ -448,22 +513,8 @@ export function paintDoc(ctx, doc, w, h, selected) {
     ctx.lineWidth = lw;
     ctx.stroke();
     ctx.setLineDash([]);
-    const mx = (a.x + b.x) / 2 * w, my = (a.y + b.y) / 2 * h;
-    const ang = readable(Math.atan2((b.y - a.y) * h, (b.x - a.x) * w));
-    ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
-    ctx.font = `700 ${Math.max(14, w / 40)}px sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.lineWidth = 4; ctx.strokeStyle = '#fff';
-    const title = e.quiet ? '' : edgeTitle(e);
-    if (title) { ctx.strokeText(title, 0, -10); ctx.fillStyle = '#1f2933'; ctx.fillText(title, 0, -10); }
-    const named = e.quiet ? '' : namedMeasure(e);
-    const m = e.quiet ? quietMeasure(e) : (named || (e.measure ? `${e.label} = ${fmtNum(e.measure.value)} ${e.measure.unit || 'm'}` : ''));
-    if (m) {
-      ctx.font = `700 ${Math.max(13, w / 46)}px sans-serif`;
-      ctx.strokeStyle = '#fff'; ctx.strokeText(m, 0, 16); ctx.fillStyle = MEASURE; ctx.fillText(m, 0, 16);
-    }
-    ctx.restore();
   }
+  paintMeasureLabels(ctx, doc, (nx) => nx * w, (ny) => ny * h, [], Math.max(13, w / 46));
   for (const n of doc.nodes || []) {
     const right = (doc.rights || []).some((r) => r.node === n.id);
     ctx.beginPath(); ctx.arc(n.x * w, n.y * h, right ? 7 : 4, 0, 7);
@@ -548,6 +599,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   let undo = [];
   let redo = [];
   let snapOn = localStorage.getItem('baudoku-snap') !== '0';
+  let symbolSnap = localStorage.getItem('baudoku-symbol-snap') === '1';
   let symbolsOpen = false;
   let favAsk = '';
   let split = null;
@@ -615,8 +667,10 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <input id="splitInput" autocomplete="off" inputmode="decimal" placeholder="2,50 + 3,10 + Rest">
       <button type="submit" id="split-apply">Übernehmen</button>
     </form>
+    <div id="edgePick" hidden></div>
     <div id="lineDelete" hidden>
       <button type="button" id="btn-erase-one">Linie löschen</button>
+      <button type="button" id="btn-erase-shape" hidden>Symbol löschen</button>
       <button type="button" id="btn-erase-run" aria-pressed="false">Radierer</button>
       <button type="button" id="btn-erase-part" hidden>Gebäudeteil löschen</button>
     </div>
@@ -627,6 +681,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <button type="button" id="draw-redo"><span>↪</span>Wiederholen</button>
       <button type="button" id="draw-delete"><span>⌫</span>Löschen</button>
       <button type="button" id="draw-snap" class="on"><span>∠</span>Einrasten</button>
+      <button type="button" id="draw-symbol-snap" aria-pressed="false"><span>⌖</span>Symbole an Linien</button>
     </div>
     <div id="symbolBar" hidden>
       ${SYMBOL_BUTTONS.map(([k, name]) => `<button type="button" data-sym="${k}">${name}</button>`).join('')}
@@ -835,6 +890,23 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const canDelete = !!(selectedEdge || selectedShape || selectedText || selectedDim || selectedMarker || selectedStroke);
     el.querySelector('#draw-delete').disabled = !canDelete;
     el.querySelector('#draw-snap').classList.toggle('on', snapOn);
+    const symSnapBtn = el.querySelector('#draw-symbol-snap');
+    if (symSnapBtn) { symSnapBtn.classList.toggle('on', symbolSnap); symSnapBtn.setAttribute('aria-pressed', symbolSnap ? 'true' : 'false'); }
+    const edgePick = el.querySelector('#edgePick');
+    if (edgePick) {
+      const showPick = tool === 'measure' && (doc.edges || []).length;
+      edgePick.hidden = !showPick;
+      if (showPick) {
+        const rows = (doc.edges || []).map((e) => {
+          const a = nodeById(doc, e.a), b = nodeById(doc, e.b);
+          const len = a && b ? Math.hypot((b.x - a.x) * (pxPerNorm() || 1), (b.y - a.y) * (pxPerNormY() || 1)) : 0;
+          const val = e.measure && e.measure.source !== 'derived' && isFinite(+e.measure.value) ? `${fmtNum(e.measure.value)} ${e.measure.unit || 'm'}` : 'Maß';
+          const name = e.name ? ` ${e.name}` : '';
+          return { e, len, label: `${e.label || 'Linie'}${name} · ${val}` };
+        }).sort((a, b) => a.len - b.len);
+        edgePick.innerHTML = rows.map((r) => `<button type="button" data-edge="${r.e.id}" class="${selectedEdge === r.e.id ? 'on' : ''}">${r.label}</button>`).join('');
+      }
+    }
     const zoomBtn = el.querySelector('#drawZoom');
     if (zoomBtn) zoomBtn.hidden = Math.abs(userZoom - 1) < 0.02;
     if (photoBtn) { photoBtn.querySelector('b').textContent = hidePhoto ? 'Foto an' : 'Foto aus'; photoBtn.classList.toggle('on', hidePhoto); }
@@ -926,11 +998,13 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     if (lineDelete) {
       const part = el.querySelector('#btn-erase-part');
       const one = el.querySelector('#btn-erase-one');
+      const shapeBtn = el.querySelector('#btn-erase-shape');
       const run = el.querySelector('#btn-erase-run');
       const ids = selectedEdge ? connectedEdgeIds(doc, selectedEdge) : [];
       const showPart = ids.length > 1 && ids.length < (doc.edges || []).length;
-      lineDelete.hidden = !selectedEdge && tool !== 'erase';
+      lineDelete.hidden = !selectedEdge && !selectedShape && tool !== 'erase';
       if (one) one.disabled = !(selectedEdge || selectedStroke);
+      if (shapeBtn) shapeBtn.hidden = !selectedShape;
       if (run) { run.classList.toggle('on', eraseRun); run.setAttribute('aria-pressed', eraseRun ? 'true' : 'false'); }
       if (part) part.hidden = !showPart;
     }
@@ -975,27 +1049,8 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       ctx2.stroke();
       if (sel === e.id && tool === 'erase') { ctx2.strokeStyle = '#e03131'; ctx2.lineWidth = 6 * z; ctx2.setLineDash([]); ctx2.stroke(); }
       ctx2.setLineDash([]);
-      const mx = (X(a.x) + X(b.x)) / 2, my = (Y(a.y) + Y(b.y)) / 2;
-      const ang = readable(Math.atan2(Y(b.y) - Y(a.y), X(b.x) - X(a.x)));
-      ctx2.save(); ctx2.translate(mx, my); ctx2.rotate(ang);
-      ctx2.font = `700 ${15 * z}px sans-serif`; ctx2.textAlign = 'center';
-      ctx2.lineWidth = 4 * z; ctx2.strokeStyle = '#fff';
-      const title = e.quiet ? '' : edgeTitle(e);
-      if (title) { ctx2.strokeText(title, 0, -8 * z); ctx2.fillStyle = '#1f2933'; ctx2.fillText(title, 0, -8 * z); ctx2.strokeStyle = '#fff'; }
-      const note = ann.find((n) => n.id === e.id);
-      const named = e.quiet ? '' : namedMeasure(e);
-      if (e.quiet) {
-        const m = quietMeasure(e);
-        if (m) { ctx2.strokeText(m, 0, 16 * z); ctx2.fillStyle = MEASURE; ctx2.fillText(m, 0, 16 * z); }
-      } else if (named || (e.measure && e.measure.source !== 'derived')) {
-        const m = named || `${fmtNum(e.measure.value)} ${e.measure.unit || 'm'}`;
-        ctx2.strokeText(m, 0, 16 * z); ctx2.fillStyle = MEASURE; ctx2.fillText(m, 0, 16 * z);
-      } else if (note?.derived) {
-        ctx2.font = `italic ${15 * z}px sans-serif`;
-        ctx2.strokeText('(' + note.text + ')', 0, 16 * z); ctx2.fillStyle = '#868e96'; ctx2.fillText('(' + note.text + ')', 0, 16 * z);
-      }
-      ctx2.restore();
     }
+    paintMeasureLabels(ctx2, d, X, Y, ann, 15 * z);
     for (const n of d.nodes || []) {
       const right = (d.rights || []).some((r) => r.node === n.id);
       ctx2.beginPath(); ctx2.arc(X(n.x), Y(n.y), (right ? 8 : 5) * z, 0, 7);
@@ -1110,6 +1165,46 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       }
       drawShape(s, selectedShape);
     }
+    if (active?.tool === 'symbol' && active.place && LABELED_SYMBOLS[active.kind]) {
+      const rr = SYMBOL_MIN / 2 * view.iw * view.s;
+      paintLabeled(ctx2, symbolAt(active.kind, active.place.x, active.place.y), X(active.place.x), Y(active.place.y), rr, true, z);
+    }
+    if (active?.loupe) {
+      const R = 64;
+      const cx = canvas.width - R - 16, cy = R + 16;
+      const zoom = 3.2;
+      const lx = active.loupe.x, ly = active.loupe.y;
+      ctx2.save();
+      ctx2.beginPath();
+      ctx2.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx2.clip();
+      ctx2.fillStyle = '#fff';
+      ctx2.fillRect(cx - R, cy - R, R * 2, R * 2);
+      ctx2.translate(cx - X(lx) * zoom, cy - Y(ly) * zoom);
+      ctx2.scale(zoom, zoom);
+      ctx2.strokeStyle = '#1f2933';
+      ctx2.lineWidth = 2;
+      for (const e of d.edges || []) {
+        const a = nodeById(d, e.a), b = nodeById(d, e.b);
+        if (!a || !b) continue;
+        ctx2.beginPath(); ctx2.moveTo(X(a.x), Y(a.y)); ctx2.lineTo(X(b.x), Y(b.y)); ctx2.stroke();
+      }
+      if (active.place || active.tool === 'shape') {
+        const sx = active.place?.x ?? lx, sy = active.place?.y ?? ly;
+        const kind = active.kind || (d.shapes || []).find((s) => s.id === active.id)?.kind;
+        if (LABELED_SYMBOLS[kind]) paintLabeled(ctx2, { kind, color: lineColor }, X(sx), Y(sy), SYMBOL_MIN / 2 * view.iw * view.s, false, 1);
+      }
+      ctx2.restore();
+      ctx2.beginPath();
+      ctx2.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx2.lineWidth = 3;
+      ctx2.strokeStyle = '#0b7285';
+      ctx2.stroke();
+      ctx2.beginPath();
+      ctx2.moveTo(cx - 8, cy); ctx2.lineTo(cx + 8, cy);
+      ctx2.moveTo(cx, cy - 8); ctx2.lineTo(cx, cy + 8);
+      ctx2.stroke();
+    }
     for (const dim of d.dims || []) paintDimLine(ctx2, X(dim.x1), Y(dim.y1), X(dim.x2), Y(dim.y2), dimCaption(dim), selectedDim === dim.id, z);
     if (active?.tool === 'dim' && active.raw) {
       const far = Math.hypot(active.raw[0] - active.x0, active.raw[1] - active.y0) > 0.01;
@@ -1149,15 +1244,23 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     }
     return null;
   }
-  function hitEdge(p, reach = 28) {
-    let best = null, bd = px(reach);
+  function hitEdge(p, reach = 28, opts = {}) {
+    const limit = px(reach);
+    const scored = [];
     for (const e of doc.edges) {
       const a = nodeById(doc, e.a), b = nodeById(doc, e.b);
       if (!a || !b) continue;
       const d = pointSeg(p[0], p[1], a, b);
-      if (d < bd) { bd = d; best = e; }
+      if (d <= limit) scored.push({ e, d, len: Math.hypot(b.x - a.x, b.y - a.y) });
     }
-    return best;
+    if (!scored.length) return null;
+    scored.sort((a, b) => a.d - b.d || a.len - b.len);
+    if (opts.preferShort) {
+      const near = scored.filter((s) => s.d <= scored[0].d + px(12));
+      near.sort((a, b) => a.len - b.len || a.d - b.d);
+      return near[0].e;
+    }
+    return scored[0].e;
   }
   function pointSeg(px, py, a, b) {
     const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1;
@@ -1250,29 +1353,47 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   function hitShape(p) {
     const kx = pxPerNorm() || 1;
     const ky = pxPerNormY() || 1;
-    const list = [...(doc.shapes || [])].reverse();
-    for (const s of list) {
-      if (s.kind === 'arrow') { if (arrowPart(s, p)) return s; continue; }
+    let best = null, bd = Infinity;
+    for (const s of doc.shapes || []) {
+      if (s.kind === 'arrow') {
+        if (!arrowPart(s, p)) continue;
+        const d = Math.hypot((p[0] - s.x) * kx, (p[1] - s.y) * ky);
+        if (d < bd) { bd = d; best = s; }
+        continue;
+      }
       if (s.kind === 'circle' || isStamp(s.kind)) {
         const dx = (p[0] - s.x) * kx;
         const dy = (p[1] - s.y) * ky;
-        const vis = (s.d || 0) / 2 * kx;
-        if (Math.hypot(dx, dy) <= Math.max(vis + 12, 22)) return s;
+        const vis = ((s.d || SYMBOL_LEGACY) / 2) * kx;
+        const reach = Math.max(vis + 10, LABELED_KINDS.has(s.kind) ? 28 : 22);
+        const d = Math.hypot(dx, dy);
+        if (d <= reach && d < bd) { bd = d; best = s; }
       } else {
         const cx = s.x + (s.w || 0) / 2;
         const cy = s.y + (s.h || 0) / 2;
         const halfW = Math.max((s.w || 0) / 2 + 14 / kx, 22 / kx);
         const halfH = Math.max((s.h || 0) / 2 + 14 / ky, 22 / ky);
-        if (Math.abs(p[0] - cx) <= halfW && Math.abs(p[1] - cy) <= halfH) return s;
+        if (Math.abs(p[0] - cx) <= halfW && Math.abs(p[1] - cy) <= halfH) {
+          const d = Math.hypot((p[0] - cx) * kx, (p[1] - cy) * ky);
+          if (d < bd) { bd = d; best = s; }
+        }
       }
     }
-    return null;
+    return best;
+  }
+  function placeSymbolPoint(x, y) {
+    let px0 = x, py0 = y;
+    if (symbolSnap) {
+      const hit = snapSymbolPoint(doc, x, y, px(22));
+      if (hit) { px0 = hit.x; py0 = hit.y; }
+    }
+    return { x: clamp(px0), y: clamp(py0) };
   }
   function symbolAt(kind, x, y) {
     const box = symbolBox(view.iw || img.naturalWidth || img.width || 1000, view.ih || img.naturalHeight || img.height || 1400);
     if (LABELED_SYMBOLS[kind]) {
       const spec = LABELED_SYMBOLS[kind];
-      return { kind, x: clamp(x), y: clamp(y), d: spec.d || 0.075, text: spec.label, color: spec.color || lineColor, symbol: true };
+      return { kind, x: clamp(x), y: clamp(y), d: SYMBOL_MIN, text: spec.label, color: spec.color || lineColor, symbol: true };
     }
     if (ICON_KINDS.has(kind)) return { kind, x: clamp(x), y: clamp(y), d: Math.max(box.d * 6, 0.14), color: lineColor, symbol: true };
     if (kind === 'circle') return { kind: 'circle', x: clamp(x), y: clamp(y), d: box.d, w: box.w, h: box.h, color: lineColor, dash: false, symbol: true };
@@ -1578,16 +1699,18 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     }
     down = { x: ev.clientX, y: ev.clientY, line: hitEdge(p), shape: hitShape(p), text: hitText(p) };
     if (tool === 'erase') {
-      const e = hitEdge(p, 48);
-      const stroke = e ? null : hitStroke(p);
-      active = { tool: 'erase', hit: e?.id || stroke?.id || null, kind: e ? 'edge' : stroke ? 'stroke' : null, x0: p[0], y0: p[1], raw: [p[0], p[1]] };
+      const shape = hitShape(p);
+      const shapeNear = shape && isStamp(shape.kind) ? shape : null;
+      const e = shapeNear ? null : hitEdge(p, 48);
+      const stroke = e || shapeNear ? null : hitStroke(p);
+      active = { tool: 'erase', hit: e?.id || shapeNear?.id || stroke?.id || null, kind: e ? 'edge' : shapeNear ? 'shape' : stroke ? 'stroke' : null, x0: p[0], y0: p[1], raw: [p[0], p[1]] };
       selectedEdge = e?.id || null;
+      selectedShape = shapeNear?.id || null;
       selectedStroke = stroke?.id || null;
-      selectedShape = null;
       selectedText = null;
       selectedNode = null;
-      detail = null;
-      if (!e && !stroke) msg = eraseRun ? 'Keine Linie an dieser Stelle.' : 'Linie antippen, dann den roten Knopf.';
+      detail = shapeNear ? 'shape' : null;
+      if (!e && !shapeNear && !stroke) msg = eraseRun ? 'Nichts an dieser Stelle.' : 'Linie oder Symbol antippen, dann den roten Knopf.';
       paint();
       return;
     }
@@ -1646,7 +1769,8 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     }
     if (shapeHit && tool !== 'pen' && tool !== 'measure') { grabShape(shapeHit); return; }
     if (tool === 'measure') {
-      const e = hitEdge(p);
+      if (!form.hidden && form.dataset.mode === 'measure') return;
+      const e = hitEdge(p, 44, { preferShort: true });
       if (arm && e && e.id !== arm) {
         const next = setParallel(doc, arm, e.id);
         arm = null;
@@ -1655,7 +1779,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
         return;
       }
       selectedEdge = e ? e.id : null;
-      detail = e ? 'line' : null;
+      detail = null;
       if (!e) { selectedShape = null; selectedText = null; }
       if (e) { unit.value = e.measure?.unit || 'm'; openForm('measure', e.measure ? String(e.measure.value).replace('.', ',') : ''); }
       paint();
@@ -1767,6 +1891,14 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       if (active.tool === 'dragend') updateLengthDrag(active, p);
     } else if (active.tool === 'erase') {
       active.raw = [p[0], p[1]];
+    } else if (active.tool === 'symbol') {
+      active.raw = [p[0], p[1]];
+      const dragged = cssDist(active.x0, active.y0, p[0], p[1]) > 14;
+      const y = dragged ? p[1] - px(46) : active.y0;
+      const x = dragged ? p[0] : active.x0;
+      active.place = placeSymbolPoint(x, y);
+      active.loupe = dragged ? active.place : null;
+      paint();
     } else if (active.tool === 'line' || active.tool === 'free') {
       active.raw = [p[0], p[1]];
       if (!active.decided && active.grab && cssDist(active.x0, active.y0, p[0], p[1]) > 12) {
@@ -1824,7 +1956,12 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
         if (s) {
           if (active.mode === 'tip') { s.x2 = p[0]; s.y2 = p[1]; }
           else if (active.mode === 'tail') { s.x = p[0]; s.y = p[1]; }
-          else {
+          else if (isStamp(s.kind)) {
+            const spot = placeSymbolPoint(active.ox + (p[0] - active.x), active.oy + (p[1] - active.y) - px(46));
+            s.x = spot.x;
+            s.y = spot.y;
+            active.loupe = spot;
+          } else {
             s.x = active.ox + (p[0] - active.x);
             s.y = active.oy + (p[1] - active.y);
             if (s.kind === 'arrow') { s.x2 = active.ox2 + (p[0] - active.x); s.y2 = active.oy2 + (p[1] - active.y); }
@@ -1911,6 +2048,12 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
           await commit(deleteStroke(doc, act.hit));
           msg = 'Linie gelöscht. Weitere antippen oder Rückgängig.';
           paint();
+        } else if (act.kind === 'shape') {
+          selectedShape = null;
+          detail = null;
+          await commit(deleteShape(doc, act.hit));
+          msg = 'Symbol gelöscht. Rückgängig stellt es wieder her.';
+          paint();
         } else if (edgeById(doc, act.hit)) {
           selectedEdge = null;
           detail = null;
@@ -1988,13 +2131,12 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
         if (marker) openForm('marker', marker.note || '');
       } else paint();
     } else if (act.tool === 'symbol') {
-      const p = act.raw || [act.x0, act.y0];
-      if (cssDist(act.x0, act.y0, p[0], p[1]) <= 14) {
-        await commit(addShape(doc, symbolAt(act.kind, act.x0, act.y0)));
-        selectedShape = doc.shapes?.[doc.shapes.length - 1]?.id || null;
-        selectedEdge = null;
-        selectedText = null;
-      } else paint();
+      const spot = act.place || placeSymbolPoint(act.x0, act.y0);
+      await commit(addShape(doc, symbolAt(act.kind, spot.x, spot.y)));
+      selectedShape = doc.shapes?.[doc.shapes.length - 1]?.id || null;
+      selectedEdge = null;
+      selectedText = null;
+      detail = null;
     } else if (act.tool === 'arrow') {
       const p = act.raw || [act.x0, act.y0];
       const dragged = cssDist(act.x0, act.y0, p[0], p[1]) > 14;
@@ -2327,7 +2469,34 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     }
   }
   el.querySelector('#draw-delete').onclick = () => loescheAuswahl();
-  el.querySelector('#btn-erase-one').onclick = () => loescheAuswahl();
+  el.querySelector('#btn-erase-one').onclick = async () => {
+    if (selectedStroke && !selectedEdge) {
+      const id = selectedStroke;
+      selectedStroke = null;
+      await commit(deleteStroke(doc, id));
+      msg = 'Linie gelöscht. Rückgängig stellt sie wieder her.';
+      paint();
+      return;
+    }
+    const id = selectedEdge;
+    if (!id) return;
+    selectedEdge = null;
+    detail = null;
+    selectedNode = null;
+    await commit(deleteEdge(doc, id));
+    await refreshArea();
+    msg = 'Linie gelöscht. Rückgängig stellt sie wieder her.';
+    paint();
+  };
+  el.querySelector('#btn-erase-shape').onclick = async () => {
+    const id = selectedShape;
+    if (!id) return;
+    selectedShape = null;
+    detail = null;
+    await commit(deleteShape(doc, id));
+    msg = 'Symbol gelöscht. Rückgängig stellt es wieder her.';
+    paint();
+  };
   el.querySelector('#btn-erase-run').onclick = () => {
     eraseRun = !eraseRun;
     tool = 'erase';
@@ -2345,6 +2514,26 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     msg = 'Gebäudeteil gelöscht. Rückgängig stellt ihn wieder her.';
     await commit(next);
     await refreshArea();
+  };
+  el.querySelector('#edgePick').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-edge]');
+    if (!b) return;
+    const e = edgeById(doc, b.dataset.edge);
+    if (!e) return;
+    clearPick();
+    selectedEdge = e.id;
+    detail = null;
+    tool = 'measure';
+    unit.value = e.measure?.unit || 'm';
+    openForm('measure', e.measure && e.measure.source !== 'derived' ? String(e.measure.value).replace('.', ',') : '');
+    msg = 'Maß für die gewählte Strecke. Nachbarn bleiben unberührt.';
+    paint();
+  });
+  el.querySelector('#draw-symbol-snap').onclick = () => {
+    symbolSnap = !symbolSnap;
+    try { localStorage.setItem('baudoku-symbol-snap', symbolSnap ? '1' : '0'); } catch { /* bleibt für diese Sitzung */ }
+    msg = symbolSnap ? 'Symbole rasten an Linien und Punkten ein.' : 'Symbole liegen frei, ohne Einrasten.';
+    paint();
   };
   el.querySelector('#draw-snap').onclick = () => {
     snapOn = !snapOn;

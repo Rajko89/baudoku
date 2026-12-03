@@ -1,5 +1,5 @@
 // PDF-Export (jsPDF, lokal gebündelt)
-import { fmtDate, fmtDateTime, fmtNum, fmtCoord, loadImg, HEADER_COLORS } from './util.js';
+import { fmtDate, noteStamp, fmtNum, fmtCoord, loadImg, HEADER_COLORS } from './util.js';
 import { photoWhen } from './media.js';
 import { ohneQuellenhinweis, istQuellenhinweis } from './kataster.js';
 import { drawToCanvas } from './media.js';
@@ -92,7 +92,7 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
   y = 68;
   doc.setTextColor(...onWhite); doc.setFont('helvetica', 'bold'); doc.setFontSize(18);
   doc.splitTextToSize(project.name || 'Projekt', CW).forEach(l => { doc.text(l, M, y); y += 8; }); y += 4;
-  const fields = [['Kunde', project.kunde], ['Adresse', project.adresse], ['Bauvorhaben-Nr.', project.bvnr], ['Datum', fmtDate(project.datum)], ['Bearbeiter', settings.bearbeiter], ['Erstellt am', fmtDateTime(Date.now())],
+  const fields = [['Kunde', project.kunde], ['Adresse', project.adresse], ['Bauvorhaben-Nr.', project.bvnr], ['Datum', fmtDate(project.datum)], ['Bearbeiter', settings.bearbeiter], ['Erstellt am', fmtDate(Date.now())],
     ['Umfang', `${photos.length} Fotos · ${notes.length} Notizen · ${aufmass.length} Aufmaß-Positionen · ${sketches.length} Flächenskizzen · ${sheets.length} freie Skizzen`]];
   doc.setFontSize(11);
   fields.forEach(([k, v]) => {
@@ -113,7 +113,7 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
     const slotH = (PH - 18 - y) / 2 - 2;
     for (let i = 0; i < photos.length; i++) {
       const p = photos[i]; progress(`Foto ${i + 1}/${photos.length}`);
-      const meta = [`Nr. ${i + 1}`, photoWhen(p, settings, true), p.lat != null ? `GPS ${fmtCoord(p.lat, p.lon)}${p.acc != null ? ` (±${fmtNum(p.acc, 0)} m)` : ''}` : 'GPS: –', p.address].filter(Boolean).join('  ·  ');
+      const meta = [`Nr. ${i + 1}`, photoWhen(p), p.lat != null ? `GPS ${fmtCoord(p.lat, p.lon)}${p.acc != null ? ` (±${fmtNum(p.acc, 0)} m)` : ''}` : 'GPS: –', p.address].filter(Boolean).join('  ·  ');
       doc.setFontSize(9); const metaL = doc.splitTextToSize(meta, CW);
       const caption = ohneQuellenhinweis(p.caption);
       doc.setFontSize(10.5); const capL = caption ? doc.splitTextToSize(caption, CW) : [];
@@ -159,7 +159,7 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
     [...loseNotizen].sort((a, b) => a.created - b.created).forEach(n => {
       need(14);
       const ref = !opts.includePhotos && n.photoId && photoNo.has(n.photoId) ? `  ·  zu Foto Nr. ${photoNo.get(n.photoId)}` : '';
-      txt(fmtDateTime(n.created) + ref, 9.5, 'bold', GREY); txt(n.text, 10.5); y += 2.5;
+      txt(noteStamp(n.created, n.updated) + ref, 9.5, 'bold', GREY); txt(n.text, 10.5); y += 2.5;
       doc.setDrawColor(225, 228, 232); doc.setLineWidth(0.2); doc.line(M, y - 2, M + CW, y - 2);
     });
   }
