@@ -7,7 +7,7 @@ import {
   emptyDoc, addLine, addStroke, addText, editText, moveText, deleteText, setMeasure, setEdgeStyle, toggleRight, setParallel,
   snapTarget, importLegacyStrokes, importLegacySketch, legacyStrokes,
   nodeById, edgeById, fmtNum, evaluateFaces, faceEvalAt, angleSnap, rightAtJoin, moveNode, moveEdge, setFaceOffset, suggestMeters, splitEdgeAtMany, parseSplitInput,
-  constrainEndpoint, placeEndpoint, deleteEdge, deleteConnected, connectedEdgeIds, splitEdgeAt, moveSplitPoint, isSplitNode, setEdgeName, edgeTitle, namedMeasure, addShape, patchShape, deleteShape, deleteStroke, symbolBox, fitSymbols, arrowSpan, uprightAngle, snapAngle, arrowLabelPlace, snapSymbolPoint, layoutMeasureLabels, outwardNormals, pointInFace,
+  constrainEndpoint, placeEndpoint, deleteEdge, deleteConnected, connectedEdgeIds, splitEdgeAt, moveSplitPoint, isSplitNode, setEdgeName, edgeTitle, namedMeasure, addShape, patchShape, deleteShape, deleteStroke, symbolBox, fitSymbols, arrowSpan, uprightAngle, snapAngle, arrowLabelPlace, snapSymbolPoint, layoutMeasureLabels, outwardNormals, pointInFace, findCycles, setCycleFixed, cycleIsFixed, cycleAt, nodeFixed,
   addDim, patchDim, deleteDim, setScaleFromDim, addMarker, patchMarker, deleteMarker,
 } from './plan.js';
 
@@ -56,6 +56,11 @@ export function removeFavorite(store, name) {
 }
 const INK = '#e8590c';
 const MEASURE = '#1c7ed6';
+export function startInk(doc, stored) {
+  const pen = { width: doc?.pen?.width || stored?.width || 0.012, color: '#111111' };
+  if (doc?.pen?.color) pen.color = doc.pen.color;
+  return pen;
+}
 export const LINE_COLORS = [
   { name: 'Hellblau', hex: '#4dabf7' },
   { name: 'Dunkelblau', hex: '#1864ab' },
@@ -603,6 +608,33 @@ export function paintDoc(ctx, doc, w, h, selected) {
   }
   paintLegend(ctx, doc, 0, 0, w, h, zDoc);
   paintAttribution(ctx, doc.attribution, w - 16, h - 10, Math.max(12, w / 52), w - 32);
+  paintFaceLocks(ctx, doc, (nx) => nx * w, (ny) => ny * h, zDoc);
+}
+function paintFaceLocks(ctx, doc, X, Y, z = 1) {
+  for (const c of findCycles(doc)) {
+    if (!cycleIsFixed(doc, c.nodes)) continue;
+    let x = 0, y = 0;
+    for (const id of c.nodes) {
+      const n = nodeById(doc, id);
+      if (!n) continue;
+      x += n.x; y += n.y;
+    }
+    x /= c.nodes.length; y /= c.nodes.length;
+    const s = Math.max(12, 14 * z);
+    ctx.save();
+    ctx.translate(X(x), Y(y));
+    ctx.lineWidth = Math.max(1.6, 1.8 * z);
+    ctx.strokeStyle = '#1f2933';
+    ctx.fillStyle = 'rgba(255,255,255,.94)';
+    ctx.beginPath();
+    ctx.arc(0, s * 0.22, s * 0.62, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, -s * 0.02, s * 0.36, Math.PI, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 function docFrom(photo, sheet, sketch) {
@@ -626,14 +658,11 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   let hidePhoto = blank || !!photo?.markup?.hidePhoto;
   let tool = 'line';
   let eraseRun = false;
-  let pen = doc.pen || { width: 0.012, color: '#111111' };
-  let lineColor = '#111111';
+  let storedInk = null;
+  try { storedInk = JSON.parse(localStorage.getItem('baudoku-ink') || 'null'); } catch { /* Standard bleibt schwarz */ }
+  let pen = startInk(doc, storedInk);
+  let lineColor = pen.color;
   let lineDash = false;
-  try {
-    const ink = JSON.parse(localStorage.getItem('baudoku-ink') || 'null');
-    if (ink?.color) { lineColor = ink.color; pen = { ...pen, color: ink.color, width: ink.width || pen.width }; }
-    else if (ink?.width) pen = { ...pen, width: ink.width };
-  } catch { /* letzte Wahl bleibt der Standard */ }
   let undo = [];
   let redo = [];
   let snapOn = localStorage.getItem('baudoku-snap') !== '0';
@@ -747,6 +776,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <button type="button" id="draw-dim"><span>⇔</span>Maßkette</button>
       <button type="button" id="draw-scale"><span>≡</span>Maßstab</button>
       <button type="button" id="draw-area"><span>▢</span>Fläche</button>
+      <button type="button" id="draw-lock"><span>🔒</span>Fixieren</button>
       ${photo ? '<button type="button" id="draw-photo"><span>▣</span><b>Foto aus</b></button>' : ''}
       <button type="button" id="draw-fold" aria-expanded="true"><span>▾</span>Weniger</button>
     </div>
@@ -973,6 +1003,8 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const activeName = el.querySelector('#draw-active');
     if (activeName) activeName.textContent = toolLabel(tool);
     el.querySelector('#draw-symbols').classList.toggle('on', symbolsOpen);
+    const lockBtn = el.querySelector('#draw-lock');
+    if (lockBtn) lockBtn.classList.toggle('on', tool === 'lock');
     const symbolBar = el.querySelector('#symbolBar');
     if (symbolBar) {
       symbolBar.hidden = !symbolsOpen || !toolsOpen;
@@ -1305,6 +1337,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     paintLegend(ctx2, d, X(0), Y(0), Math.max(1, X(1) - X(0)), Math.max(1, Y(1) - Y(0)), z);
     const sheetW = Math.max(1, X(1) - X(0));
     paintAttribution(ctx2, d.attribution, X(1) - 14, Y(1) - 8, Math.max(12, 13 * z), sheetW - 28);
+    paintFaceLocks(ctx2, d, X, Y, z);
   }
   function hitHandle(p) {
     if (!selectedEdge) return null;
@@ -1321,6 +1354,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const limit = px(reach);
     const scored = [];
     for (const e of doc.edges) {
+      if (e.fixed) continue;
       const a = nodeById(doc, e.a), b = nodeById(doc, e.b);
       if (!a || !b) continue;
       const d = pointSeg(p[0], p[1], a, b);
@@ -1524,7 +1558,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     return [Math.max(0.08, Math.min(0.92, nx)), Math.max(0.08, Math.min(0.92, ny))];
   }
   function rememberInk() {
-    try { localStorage.setItem('baudoku-ink', JSON.stringify({ color: lineColor, width: pen.width })); } catch { /* Speicher voll oder gesperrt */ }
+    try { localStorage.setItem('baudoku-ink', JSON.stringify({ width: pen.width })); } catch { /* Speicher voll oder gesperrt */ }
   }
   function clearPick() {
     selectedEdge = null;
@@ -1663,6 +1697,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     } else if (form.dataset.mode === 'marker' && selectedMarker) {
       await commit(patchMarker(doc, selectedMarker, { note: input.value.trim() }));
     } else if (form.dataset.mode === 'measure' && selectedEdge) {
+      if (edgeById(doc, selectedEdge)?.fixed) { msg = 'Diese Fläche ist fixiert.'; paint(); return; }
       const n = parseNum(input.value);
       if (input.value.trim() && !isFinite(n)) { msg = 'Maß ungültig. Komma ist erlaubt, z. B. 8,50.'; paint(); return; }
       msg = '';
@@ -1868,7 +1903,18 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       selectedText = null; form.dataset.pos = JSON.stringify(p); openForm('text-new', '');
       return;
     }
-    const face = hitFace(p);
+    if (tool === 'lock') {
+      const cycle = cycleAt(doc, p[0], p[1]);
+      if (!cycle) { msg = 'Keine geschlossene Fläche an dieser Stelle.'; paint(); return; }
+      const fest = cycleIsFixed(doc, cycle.nodes);
+      commit(setCycleFixed(doc, cycle.nodes, !fest)).then(() => {
+        clearPick();
+        msg = fest ? 'Fixierung gelöst. Die Linien lassen sich wieder ändern.' : 'Fläche fixiert. Die Linien bleiben stehen.';
+        paint();
+      });
+      return;
+    }
+    const face = (tool === 'pen' || tool === 'line' || tool === 'free' || isStamp(tool)) ? null : hitFace(p);
     if (face) {
       active = { tool: 'face', sig: face.sig, x: p[0], y: p[1], dx: 0, dy: 0, moved: false, pole: { x: face.x, y: face.y } };
       const evu = face.ev;
@@ -1909,7 +1955,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       }
       const grab = nearestNode(p, 30);
       const edge = hitEdge(p);
-      if (grab) {
+      if (grab && !nodeFixed(doc, grab.id)) {
         active = { tool: 'editwait', grab, x0: p[0], y0: p[1], raw: [p[0], p[1]], hitEdge: edge?.id || null };
         return;
       }
@@ -1921,7 +1967,8 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     }
     if (tool === 'pen') active = { tool: 'pen', points: [p] };
     else if (tool === 'line' || tool === 'free') {
-      const grab = nearestNode(p, 30);
+      let grab = nearestNode(p, 30);
+      if (grab && nodeFixed(doc, grab.id)) grab = null;
       const snap = snapTarget(doc, p[0], p[1], radiusNorm());
       const start = snap || { x: p[0], y: p[1] };
       active = { tool, start, end: start, angled: null, x0: p[0], y0: p[1], raw: [p[0], p[1]], grab, hitEdge: hitEdge(p)?.id || null, decided: null };
@@ -1929,7 +1976,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     } else if (tool === 'area') {
       const n = hitNode(p);
       const e = n ? null : hitEdge(p);
-      if (n) { selectedNode = n.id; active = { tool: 'movenode', id: n.id, x: p[0], y: p[1], nx: n.x, ny: n.y, moved: false }; }
+      if (n && !nodeFixed(doc, n.id)) { selectedNode = n.id; active = { tool: 'movenode', id: n.id, x: p[0], y: p[1], nx: n.x, ny: n.y, moved: false }; }
       else if (e) { selectedEdge = e.id; active = { tool: 'moveedge', id: e.id, x: p[0], y: p[1], dx: 0, dy: 0, moved: false }; }
       else {
         const hit = faceEvalAt(doc, p[0], p[1]);
@@ -2553,6 +2600,11 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     paint();
   });
   el.querySelector('#draw-area').onclick = () => { tool = 'area'; paint(); };
+  el.querySelector('#draw-lock').onclick = () => {
+    tool = 'lock';
+    msg = 'Geschlossene Fläche antippen. Nochmal antippen löst die Fixierung.';
+    paint();
+  };
   async function loescheAuswahl() {
     if (selectedDim) { const id = selectedDim; selectedDim = null; await commit(deleteDim(doc, id)); return; }
     if (selectedMarker) { const id = selectedMarker; selectedMarker = null; await commit(deleteMarker(doc, id)); return; }
@@ -2681,7 +2733,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   function toolLabel(kind) {
     const hit = SYMBOL_BUTTONS.find(([k]) => k === kind);
     if (hit) return hit[1];
-    return { pen: 'Stift', line: 'Linie', erase: 'Linie löschen', free: 'Freie Linie', edit: 'Bearbeiten', rect: 'Quadrat', circle: 'Kreis', measure: 'Maß', dim: 'Maßkette', marker: 'Marker', scale: 'Maßstab', area: 'Fläche', text: 'Text' }[kind] || 'Werkzeug';
+    return { pen: 'Stift', line: 'Linie', erase: 'Linie löschen', free: 'Freie Linie', edit: 'Bearbeiten', rect: 'Quadrat', circle: 'Kreis', measure: 'Maß', dim: 'Maßkette', marker: 'Marker', scale: 'Maßstab', area: 'Fläche', lock: 'Fixieren', text: 'Text' }[kind] || 'Werkzeug';
   }
   function applyDock() {
     el.querySelector('.draw-tools').hidden = !toolsOpen;
@@ -2748,6 +2800,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       });
     },
     edges: () => doc.edges.length,
+    fixedCount: () => (doc.edges || []).filter((e) => e.fixed).length,
     measureLabels() {
       const normals = outwardNormals(doc);
       const items = [];

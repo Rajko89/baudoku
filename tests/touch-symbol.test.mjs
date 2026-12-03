@@ -58,7 +58,7 @@ try {
       window.__ptr = [];
       document.addEventListener('pointerdown', (e) => window.__ptr.push(e.pointerType), true);
     });
-    assert.match(await page.locator('.hdr .sub').innerText(), /1\.9\.0/);
+    assert.match(await page.locator('.hdr .sub').innerText(), /1\.9\.1/);
     await page.locator('button', { hasText: 'Neues Projekt' }).click();
     await page.locator('input[name="name"]').fill('Touch ' + tag);
     await page.locator('#pf button[type="submit"]').click();
@@ -67,7 +67,7 @@ try {
     await page.locator('.modal input[name="title"]').fill('Touch ' + tag);
     await page.locator('.modal button[type="submit"]').click();
     await page.waitForFunction(() => window.__baudoku.draw && document.querySelector('#drawCanvas')?.getBoundingClientRect().height > 80);
-    assert.match(await page.locator('#drawVer').innerText(), /1\.9\.0/);
+    assert.match(await page.locator('#drawVer').innerText(), /1\.9\.1/);
     const at = (nx, ny) => page.evaluate(([x, y]) => window.__baudoku.draw.clientPoint(x, y), [nx, ny]);
     await page.locator('#draw-symbols').click();
     const kaminBtn = page.locator('#symbolBar button', { hasText: 'Kamin' });

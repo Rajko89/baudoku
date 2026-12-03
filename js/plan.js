@@ -160,7 +160,7 @@ export function layoutMeasureLabels(items) {
 
 function splitEdge(doc, edgeId, x, y) {
   const e = edgeById(doc, edgeId);
-  if (!e) return null;
+  if (!e || e.fixed) return null;
   const n = { id: nid(doc, 'n'), x, y };
   doc.nodes.push(n);
   const keptName = String(e.name || '').trim();
@@ -208,6 +208,7 @@ function absorbCollinear(doc, aId, bId) {
   const pa = nodeById(doc, aId), pb = nodeById(doc, bId);
   if (!pa || !pb) return false;
   for (const e of doc.edges) {
+    if (e.fixed) continue;
     const ea = nodeById(doc, e.a), eb = nodeById(doc, e.b);
     if (!ea || !eb || Math.hypot(eb.x - ea.x, eb.y - ea.y) < 0.01) continue;
     if (lineDist(pa, ea, eb) > 0.02 || lineDist(pb, ea, eb) > 0.02) continue;
@@ -1091,6 +1092,31 @@ export function outwardNormals(doc) {
   }
   return map;
 }
+export function setCycleFixed(doc, nodeIds, fixed) {
+  const d = clone(doc);
+  const ids = new Set();
+  for (let i = 0; i < nodeIds.length; i++) {
+    const a = nodeIds[i], b = nodeIds[(i + 1) % nodeIds.length];
+    const e = d.edges.find((edge) => (edge.a === a && edge.b === b) || (edge.a === b && edge.b === a));
+    if (e) ids.add(e.id);
+  }
+  d.edges = d.edges.map((e) => {
+    if (!ids.has(e.id)) return e;
+    if (fixed) return { ...e, fixed: true };
+    const { fixed: _weg, ...rest } = e;
+    return rest;
+  });
+  return d;
+}
+export function cycleIsFixed(doc, nodeIds) {
+  if (!nodeIds?.length) return false;
+  for (let i = 0; i < nodeIds.length; i++) {
+    const a = nodeIds[i], b = nodeIds[(i + 1) % nodeIds.length];
+    const e = (doc.edges || []).find((edge) => (edge.a === a && edge.b === b) || (edge.a === b && edge.b === a));
+    if (!e?.fixed) return false;
+  }
+  return true;
+}
 export function pointInFace(doc, x, y) {
   return findCycles(doc).some((c) => pointIn(c.nodes.map((id) => nodeById(doc, id)), x, y));
 }
@@ -1199,7 +1225,11 @@ export function rightAtJoin(doc, from, to, tol = ANGLE_TOL) {
   check(to?.nodeId, from.x, from.y);
   return hits;
 }
+export function nodeFixed(doc, id) {
+  return (doc.edges || []).some((e) => e.fixed && (e.a === id || e.b === id));
+}
 export function moveNode(doc, id, x, y) {
+  if (nodeFixed(doc, id)) return doc;
   const d = clone(doc);
   const n = nodeById(d, id);
   if (n) { n.x = Math.max(0, Math.min(1, x)); n.y = Math.max(0, Math.min(1, y)); }
@@ -1224,6 +1254,7 @@ export function constrainEndpoint(doc, { nodeId, fixed, origin, x, y, free, radi
   return { x: clamp01(fixed.x + dx * t), y: clamp01(fixed.y + dy * t), snap: null };
 }
 export function placeEndpoint(doc, nodeId, pos) {
+  if (nodeFixed(doc, nodeId)) return doc;
   if (pos.snap?.kind === 'node' && pos.snap.nodeId && pos.snap.nodeId !== nodeId) {
     const d = clone(doc);
     const fromId = nodeId, toId = pos.snap.nodeId;
@@ -1271,6 +1302,8 @@ export function deleteConnected(doc, edgeId) {
   return d;
 }
 export function deleteEdge(doc, edgeId) {
+  const current = edgeById(doc, edgeId);
+  if (!current || current.fixed) return doc;
   const d = clone(doc);
   if (!edgeById(d, edgeId)) return d;
   d.edges = d.edges.filter((e) => e.id !== edgeId);
@@ -1284,9 +1317,10 @@ export function deleteEdge(doc, edgeId) {
   return d;
 }
 export function moveEdge(doc, edgeId, dx, dy) {
+  if (edgeById(doc, edgeId)?.fixed) return doc;
   const d = clone(doc);
   const e = edgeById(d, edgeId);
-  if (!e) return d;
+  if (!e || e.fixed) return doc;
   for (const id of [e.a, e.b]) {
     const n = nodeById(d, id);
     if (n) { n.x = Math.max(0, Math.min(1, n.x + dx)); n.y = Math.max(0, Math.min(1, n.y + dy)); }
