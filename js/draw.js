@@ -78,11 +78,16 @@ export const LABELED_SYMBOLS = {
   fenster: { label: 'Fenster', shape: 'rect' },
 };
 export const SYMBOL_MIN = 0.035;
+export const SYMBOL_MIN_TINY = 0.018;
 export const SYMBOL_LEGACY = 0.075;
-export function clampSymbolSize(d) {
+const TINY_SYMBOLS = new Set(['gully', 'luefter']);
+export function symbolSizeMin(kind) {
+  return TINY_SYMBOLS.has(kind) ? SYMBOL_MIN_TINY : SYMBOL_MIN;
+}
+export function clampSymbolSize(d, kind) {
   const n = +d;
   if (!isFinite(n)) return SYMBOL_LEGACY;
-  return Math.round(Math.min(0.22, Math.max(SYMBOL_MIN, n)) * 1000) / 1000;
+  return Math.round(Math.min(0.22, Math.max(symbolSizeMin(kind), n)) * 1000) / 1000;
 }
 export function labeledMarkFont(side, mark) {
   const text = String(mark || '');
@@ -340,7 +345,8 @@ function paintLabeled(ctx, s, x, y, r, selected, z = 1) {
   ctx.strokeStyle = color;
   ctx.fillStyle = color;
   const cr = r * 0.72;
-  ctx.lineWidth = Math.max(1.25, Math.min(2.1 * z, cr * 0.22));
+  const preferred = Math.max(1.25, Math.min(2.1 * z, cr * 0.28));
+  ctx.lineWidth = Math.min(preferred, Math.max(1, cr * 0.42));
   if (spec.shape === 'circle') {
     ctx.beginPath();
     ctx.arc(x, y, cr, 0, Math.PI * 2);
@@ -969,7 +975,10 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     if (sizeBox) {
       sizeBox.hidden = !sized;
       const slider = sizeBox.querySelector('#sym-size');
-      if (sized && slider && document.activeElement !== slider) slider.value = String(Math.round((sized.d || 0.075) * 1000));
+      if (sized && slider) {
+        slider.min = String(Math.round(symbolSizeMin(sized.kind) * 1000));
+        if (document.activeElement !== slider) slider.value = String(Math.round((sized.d || 0.075) * 1000));
+      }
     }
     const shapeBar = el.querySelector('#shapeBar');
     if (shapeBar) {
@@ -1197,7 +1206,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       drawShape(s, selectedShape);
     }
     if (active?.tool === 'symbol' && active.place && LABELED_SYMBOLS[active.kind]) {
-      const rr = SYMBOL_MIN / 2 * view.iw * view.s;
+      const rr = symbolSizeMin(active.kind) / 2 * view.iw * view.s;
       paintLabeled(ctx2, symbolAt(active.kind, active.place.x, active.place.y), X(active.place.x), Y(active.place.y), rr, true, z);
     }
     if (active?.loupe) {
@@ -1223,7 +1232,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       if (active.place || active.tool === 'shape') {
         const sx = active.place?.x ?? lx, sy = active.place?.y ?? ly;
         const kind = active.kind || (d.shapes || []).find((s) => s.id === active.id)?.kind;
-        if (LABELED_SYMBOLS[kind]) paintLabeled(ctx2, { kind, color: lineColor }, X(sx), Y(sy), SYMBOL_MIN / 2 * view.iw * view.s, false, 1);
+        if (LABELED_SYMBOLS[kind]) paintLabeled(ctx2, { kind, color: lineColor }, X(sx), Y(sy), symbolSizeMin(kind) / 2 * view.iw * view.s, false, 1);
       }
       ctx2.restore();
       ctx2.beginPath();
@@ -1425,7 +1434,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const box = symbolBox(view.iw || img.naturalWidth || img.width || 1000, view.ih || img.naturalHeight || img.height || 1400);
     if (LABELED_SYMBOLS[kind]) {
       const spec = LABELED_SYMBOLS[kind];
-      return { kind, x: clamp(x), y: clamp(y), d: SYMBOL_MIN, text: spec.label, color: spec.color || lineColor, symbol: true };
+      return { kind, x: clamp(x), y: clamp(y), d: symbolSizeMin(kind), text: spec.label, color: spec.color || lineColor, symbol: true };
     }
     if (ICON_KINDS.has(kind)) return { kind, x: clamp(x), y: clamp(y), d: Math.max(box.d * 6, 0.14), color: lineColor, symbol: true };
     if (kind === 'circle') return { kind: 'circle', x: clamp(x), y: clamp(y), d: box.d, w: box.w, h: box.h, color: lineColor, dash: false, symbol: true };
@@ -1979,7 +1988,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
         const kx = pxPerNorm() || 1;
         if (s) {
           const dist = Math.hypot((p[0] - s.x) * kx, (p[1] - s.y) * (pxPerNormY() || 1));
-          s.d = clampSymbolSize((dist / kx) * 1.5);
+          s.d = clampSymbolSize((dist / kx) * 1.5, s.kind);
         }
         paint();
       }
@@ -2438,7 +2447,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const s = selectedLabeled();
     if (!s) return;
     sizeBase = null;
-    await commit(patchShape(doc, s.id, { d: clampSymbolSize(nextD) }));
+    await commit(patchShape(doc, s.id, { d: clampSymbolSize(nextD, s.kind) }));
   }
   el.querySelector('#sym-smaller').onclick = () => {
     const s = selectedLabeled();
@@ -2470,7 +2479,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   sizeSlider.addEventListener('input', () => {
     const s = selectedLabeled();
     if (!s || !sizeBase) return;
-    doc = patchShape(sizeBase, s.id, { d: clampSymbolSize(+sizeSlider.value / 1000) });
+    doc = patchShape(sizeBase, s.id, { d: clampSymbolSize(+sizeSlider.value / 1000, s.kind) });
     paint();
   });
   sizeSlider.addEventListener('change', async () => {

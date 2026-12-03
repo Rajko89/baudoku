@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyDoc, addLine, snapSymbolPoint, layoutMeasureLabels } from '../js/plan.js';
-import { SYMBOL_MIN, SYMBOL_LEGACY, clampSymbolSize, labeledMarkFont } from '../js/draw.js';
+import { SYMBOL_MIN, SYMBOL_MIN_TINY, SYMBOL_LEGACY, clampSymbolSize, symbolSizeMin, labeledMarkFont } from '../js/draw.js';
 import { noteStamp } from '../js/util.js';
 
 test('neue Symbole nutzen die Mindestgröße, bestehende Werte bleiben', () => {
@@ -10,8 +10,20 @@ test('neue Symbole nutzen die Mindestgröße, bestehende Werte bleiben', () => {
   assert.equal(clampSymbolSize(0.075), 0.075);
   assert.equal(clampSymbolSize(0.01), SYMBOL_MIN);
   assert.equal(clampSymbolSize(Number.NaN), SYMBOL_LEGACY);
-  const gespeichert = { kind: 'kamin', d: 0.075 };
-  assert.equal(gespeichert.d, 0.075);
+  const gespeichert = { kind: 'gully', d: 0.035 };
+  assert.equal(gespeichert.d, 0.035);
+  assert.equal(clampSymbolSize(gespeichert.d, 'gully'), 0.035);
+});
+
+test('Gully und Lüfter starten und enden bei der halben Mindestgröße', () => {
+  assert.equal(SYMBOL_MIN_TINY, 0.018);
+  assert.ok(Math.abs(SYMBOL_MIN_TINY - SYMBOL_MIN / 2) < 0.002);
+  assert.equal(symbolSizeMin('gully'), SYMBOL_MIN_TINY);
+  assert.equal(symbolSizeMin('luefter'), SYMBOL_MIN_TINY);
+  assert.equal(symbolSizeMin('kamin'), SYMBOL_MIN);
+  assert.equal(clampSymbolSize(0.01, 'luefter'), SYMBOL_MIN_TINY);
+  assert.equal(clampSymbolSize(SYMBOL_MIN_TINY, 'kamin'), SYMBOL_MIN);
+  assert.equal(clampSymbolSize(0.075, 'luefter'), 0.075);
 });
 
 test('K und LK bleiben im Verhältnis zur kleinsten Fläche lesbar', () => {

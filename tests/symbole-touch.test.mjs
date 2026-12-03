@@ -127,8 +127,8 @@ try {
     const luefter = shapes.find((s) => s.kind === 'luefter');
     const gully = shapes.find((s) => s.kind === 'gully');
     assert.equal(luefter.color, '#e03131');
-    assert.equal(luefter.d, 0.035);
-    assert.equal(gully.d, 0.035);
+    assert.equal(luefter.d, 0.018);
+    assert.equal(gully.d, 0.018);
     assert.equal(shapes.find((s) => s.kind === 'sekurant').color, '#2b8a3e');
     const before = shapes.find((s) => s.kind === 'fenster').d;
     await page.locator('#btn-symbol-size').click();
