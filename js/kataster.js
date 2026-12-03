@@ -1,4 +1,5 @@
-// Grundriss aus dem amtlichen Liegenschaftskataster NRW und Luftbild aus dem DOP.
+// Grundriss aus frei nutzbaren Liegenschaftsdiensten und Luftbild aus dem DOP.
+// NRW bleibt der bisherige Abruf. Andere Länder nur, wenn der Dienst ohne Anmeldung antwortet.
 import { emptyDoc, addLine, setMeasure, addText, addShape } from './plan.js';
 
 export const KATASTER_WFS = 'https://www.wfs.nrw.de/geobasis/wfs_nw_alkis_vereinfacht';
@@ -65,7 +66,10 @@ function ringFromXml(xmlChunk) {
   }).filter((r) => r.length >= 3);
 }
 export function parseFeatures(xmlText) {
-  return String(xmlText || '').split(/<wfs:member>/).slice(1).map((chunk) => {
+  const text = String(xmlText || '');
+  let parts = text.split(/<wfs:member>|<gml:featureMember>/).slice(1);
+  if (!parts.length && /<gml:posList>/.test(text)) parts = [text];
+  return parts.map((chunk) => {
     const polygons = chunk.split(/<gml:Polygon[\s>]/).slice(1);
     const rings = [];
     const source = polygons.length ? polygons : [chunk];
@@ -125,7 +129,29 @@ export function bboxOf(rings) {
   }
   return { minE, minN, maxE, maxN, w: maxE - minE, h: maxN - minN };
 }
-export async function leseUmfeld(box, fetchImpl = fetch) {
+function kastenUrl(base, typeName, box, crs) {
+  return `${base}?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=${typeName}&COUNT=25&SRSNAME=EPSG:${crs}&BBOX=${box.minE},${box.minN},${box.maxE},${box.maxN},EPSG:${crs}`;
+}
+async function wfsKasten(base, typeName, box, crs, fetchImpl) {
+  let res;
+  try { res = await fetchImpl(kastenUrl(base, typeName, box, crs)); }
+  catch (e) { throw new Error('dienst'); }
+  if (!res.ok) throw new Error('dienst');
+  return parseFeatures(await res.text());
+}
+export async function leseUmfeld(box, fetchImpl = fetch, land = null) {
+  if (land?.wfs) {
+    const load = async (typeName) => {
+      try { return await wfsKasten(land.wfs, typeName, box, land.crs, fetchImpl); }
+      catch (e) { return []; }
+    };
+    const flurName = land.flur ? (land.flurstueck || 'ave:Flurstueck') : '';
+    const [gebaeude, flurstuecke] = await Promise.all([
+      load(land.gebaeude),
+      flurName ? load(flurName) : Promise.resolve([]),
+    ]);
+    return { gebaeude, flurstuecke };
+  }
   const params = (typeName) => {
     const q = new URLSearchParams({
       SERVICE: 'WFS', VERSION: '2.0.0', REQUEST: 'GetFeature', TYPENAMES: typeName, COUNT: '25',
@@ -191,7 +217,7 @@ export function rahmen(main, extras) {
     toNorm([e, n]) { return [ox + ((e - originE) / span) * inner, oy + ((originN - n) / span) * inner]; },
   };
 }
-export function grundrissDokument({ main, holes = [], extras = [], measured = false, adresse = '' }) {
+export function grundrissDokument({ main, holes = [], extras = [], measured = false, adresse = '', attribution = '' }) {
   const view = rahmen(main, extras.map((e) => e.ring));
   let doc = emptyDoc();
   const addRing = (ring, { color, dash, measuredRing }) => {
@@ -215,9 +241,10 @@ export function grundrissDokument({ main, holes = [], extras = [], measured = fa
   }
   doc = addShape(doc, { kind: 'arrow', x: 0.86, y: 0.16, x2: 0.86, y2: 0.045, color: '#111111', text: '', north: true });
   doc = addText(doc, 0.9, 0.07, 'N');
-  if (adresse) doc = addText(doc, 0.04, 0.94, adresse);
+  if (adresse) doc = addText(doc, 0.04, attribution ? 0.9 : 0.94, adresse);
   doc.scale = { metersPerNorm: view.metersPerNorm };
   doc.skipFaces = true;
+  if (attribution) doc.attribution = attribution;
   return doc;
 }
 
@@ -230,23 +257,31 @@ export function luftbildAusschnitt(ring) {
   const ppm = Math.min(8, 1400 / long);
   return { minE, minN, maxE, maxN, width: Math.max(2, Math.round(mw * ppm)), height: Math.max(2, Math.round(mh * ppm)) };
 }
-export function luftbildUrl(box) {
+export function luftbildUmPunkt(e, n, span = 90) {
+  const minE = e - span / 2, minN = n - span / 2, maxE = e + span / 2, maxN = n + span / 2;
+  const ppm = Math.min(8, 1400 / span);
+  const width = Math.max(2, Math.round(span * ppm));
+  return { minE, minN, maxE, maxN, width, height: width };
+}
+export function luftbildUrl(box, land) {
   const q = new URLSearchParams({
-    SERVICE: 'WMS', VERSION: '1.3.0', REQUEST: 'GetMap', LAYERS: 'nw_dop_rgb', STYLES: '',
-    CRS: 'EPSG:25832', BBOX: [box.minE, box.minN, box.maxE, box.maxN].map((n) => n.toFixed(3)).join(','),
+    SERVICE: 'WMS', VERSION: '1.3.0', REQUEST: 'GetMap', LAYERS: land?.layer || 'nw_dop_rgb', STYLES: '',
+    CRS: `EPSG:${land?.crs || '25832'}`, BBOX: [box.minE, box.minN, box.maxE, box.maxN].map((n) => n.toFixed(3)).join(','),
     WIDTH: String(box.width), HEIGHT: String(box.height), FORMAT: 'image/jpeg',
   });
-  return `${DOP_WMS}?${q}`;
+  return `${land?.dop || DOP_WMS}?${q}`;
 }
-export function flugInfoUrl(box) {
+export function flugInfoUrl(box, land) {
+  if (land && !land.info) return '';
+  const layer = land?.info || 'nw_dop_utm_info';
   const cx = (box.minE + box.maxE) / 2, cy = (box.minN + box.maxN) / 2;
   const q = new URLSearchParams({
-    SERVICE: 'WMS', VERSION: '1.3.0', REQUEST: 'GetFeatureInfo', LAYERS: 'nw_dop_utm_info',
-    QUERY_LAYERS: 'nw_dop_utm_info', CRS: 'EPSG:25832',
+    SERVICE: 'WMS', VERSION: '1.3.0', REQUEST: 'GetFeatureInfo', LAYERS: layer,
+    QUERY_LAYERS: layer, CRS: `EPSG:${land?.crs || '25832'}`,
     BBOX: [cx - 20, cy - 20, cx + 20, cy + 20].map((n) => n.toFixed(2)).join(','),
     WIDTH: '101', HEIGHT: '101', I: '50', J: '50', INFO_FORMAT: 'text/plain',
   });
-  return `${DOP_WMS}?${q}`;
+  return `${land?.dop || DOP_WMS}?${q}`;
 }
 export function parseFlugdatum(text) {
   const m = String(text || '').match(/Bildflugdatum\s*=\s*'(\d{2})\.(\d{2})\.(\d{4})'/);
@@ -258,4 +293,143 @@ export function pixelAufBild(box, e, n) {
     ((e - box.minE) / (box.maxE - box.minE)) * box.width,
     ((box.maxN - n) / (box.maxN - box.minN)) * box.height,
   ];
+}
+
+// Nur Dienste, die ohne Anmeldung und ohne Schlüssel per CORS antworten.
+// attribution bleibt leer, wo die Capabilities keine Namensnennung verlangen.
+export const LAENDER = {
+  NW: { code: 'NW', name: 'Nordrhein-Westfalen', crs: '25832', zone: 32, gebaeude: 'ave:GebaeudeBauwerk', flur: true, dop: DOP_WMS, layer: 'nw_dop_rgb', info: 'nw_dop_utm_info', attribution: '' },
+  HH: { code: 'HH', name: 'Hamburg', wfs: 'https://geodienste.hamburg.de/WFS_HH_ALKIS_vereinfacht', crs: '25832', zone: 32, gebaeude: 'ave:GebaeudeBauwerk', flur: true, dop: 'https://geodienste.hamburg.de/wms_dop_zeitreihe_belaubt', layer: 'dop_zeitreihe_belaubt', attribution: 'Quelle: Freie und Hansestadt Hamburg, LGV · dl-de/by-2-0' },
+  BE: { code: 'BE', name: 'Berlin', wfs: 'https://gdi.berlin.de/services/wfs/alkis_gebaeude', crs: '25832', zone: 32, gebaeude: 'alkis_gebaeude:gebaeude', flur: false, dop: 'https://gdi.berlin.de/services/wms/truedop_2024', layer: 'truedop_2024', attribution: '' },
+  BB: { code: 'BB', name: 'Brandenburg', wfs: 'https://isk.geobasis-bb.de/ows/alkis_vereinf_wfs', crs: '25832', zone: 32, gebaeude: 'ave:GebaeudeBauwerk', flur: true, dop: 'https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms', layer: 'bebb_dop20c', attribution: 'Quelle: LGB Brandenburg · dl-de/by-2-0' },
+  HB: { code: 'HB', name: 'Bremen', wfs: 'https://geodienste.bremen.de/wfs_alkis_hausumringe', crs: '25832', zone: 32, gebaeude: 'app:hausumringe', flur: false, dop: '', layer: '', attribution: '' },
+  BW: { code: 'BW', name: 'Baden-Württemberg', wfs: 'https://owsproxy.lgl-bw.de/owsproxy/wfs/WFS_LGL-BW_ALKIS', crs: '25832', zone: 32, gebaeude: 'nora:v_al_gebaeude', flur: false, dop: '', layer: '', attribution: 'Quelle: LGL Baden-Württemberg · dl-de/by-2-0' },
+  BY: { code: 'BY', name: 'Bayern', wfs: '', crs: '25832', zone: 32, gebaeude: '', flur: false, dop: 'https://geoservices.bayern.de/od/wms/dop/v1/dop20', layer: 'by_dop20c', attribution: 'Quelle: Bayerische Vermessungsverwaltung · CC BY 4.0' },
+  HE: { code: 'HE', name: 'Hessen', wfs: 'https://www.gds.hessen.de/wfs2/aaa-suite/cgi-bin/alkis/vereinf/wfs', crs: '25832', zone: 32, gebaeude: 'ave:GebaeudeBauwerk', flur: true, dop: 'https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows', layer: 'he_dop_rgb', attribution: '' },
+  MV: { code: 'MV', name: 'Mecklenburg-Vorpommern', wfs: 'https://www.geodaten-mv.de/dienste/alkis_wfs_sf', crs: '25833', zone: 33, gebaeude: 'adv:AX_Gebaeude', flur: false, dop: 'https://www.geodaten-mv.de/dienste/adv_dop', layer: 'mv_dop', attribution: '' },
+  NI: { code: 'NI', name: 'Niedersachsen', wfs: 'https://opendata.lgln.niedersachsen.de/doorman/noauth/alkis_wfs_einfach', crs: '25832', zone: 32, gebaeude: 'ave:GebaeudeBauwerk', flur: true, dop: 'https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms', layer: 'ni_dop20', attribution: '' },
+  RP: { code: 'RP', name: 'Rheinland-Pfalz', wfs: '', crs: '25832', zone: 32, gebaeude: '', flur: false, dop: '', layer: '', attribution: '' },
+  SL: { code: 'SL', name: 'Saarland', wfs: '', crs: '25832', zone: 32, gebaeude: '', flur: false, dop: '', layer: '', attribution: '' },
+  SN: { code: 'SN', name: 'Sachsen', wfs: 'https://geodienste.sachsen.de/aaa/public_alkis/vereinf/wfs', crs: '25833', zone: 33, gebaeude: 'ave:GebaeudeBauwerk', flur: true, dop: 'https://geodienste.sachsen.de/wms_geosn_dop-rgb/guest', layer: 'sn_dop_020', attribution: 'Quelle: GeoSN · dl-de/by-2-0' },
+  ST: { code: 'ST', name: 'Sachsen-Anhalt', wfs: '', crs: '25832', zone: 32, gebaeude: '', flur: false, dop: '', layer: '', attribution: '' },
+  SH: { code: 'SH', name: 'Schleswig-Holstein', wfs: '', crs: '25832', zone: 32, gebaeude: '', flur: false, dop: 'https://service.gdi-sh.de/WMS_SH_DOP20col_OpenGBD', layer: 'sh_dop20_rgb', attribution: 'Quelle: LVermGeo SH · CC BY 4.0' },
+  TH: { code: 'TH', name: 'Thüringen', wfs: 'https://www.geoproxy.geoportal-th.de/geoproxy/services/adv_alkis_wfs', crs: '25832', zone: 32, gebaeude: 'ave:GebaeudeBauwerk', flur: true, dop: 'https://www.geoproxy.geoportal-th.de/geoproxy/services/DOP', layer: 'th_dop', attribution: 'Quelle: GDI-Th · CC BY 4.0' },
+};
+const LAND_NAMEN = [
+  ['Sachsen-Anhalt', 'ST'],
+  ['Schleswig-Holstein', 'SH'],
+  ['Mecklenburg-Vorpommern', 'MV'],
+  ['Nordrhein-Westfalen', 'NW'],
+  ['Rheinland-Pfalz', 'RP'],
+  ['Baden-Württemberg', 'BW'],
+  ['Niedersachsen', 'NI'],
+  ['Brandenburg', 'BB'],
+  ['Thüringen', 'TH'],
+  ['Sachsen', 'SN'],
+  ['Saarland', 'SL'],
+  ['Hamburg', 'HH'],
+  ['Berlin', 'BE'],
+  ['Bremen', 'HB'],
+  ['Bayern', 'BY'],
+  ['Hessen', 'HE'],
+];
+export function landAus(address) {
+  if (!address) return null;
+  const bits = [address.state, address.city, address.town, address.village, address.municipality, address.state_district].filter(Boolean).join(' | ');
+  for (const [name, code] of LAND_NAMEN) if (bits.includes(name)) return LAENDER[code];
+  return null;
+}
+export function hinweisKeinDienst(name) {
+  return `Für ${name} sind leider keine freien Katasterdaten verfügbar.`;
+}
+export function hinweisNurLuft(name) {
+  return `Für ${name} gibt es ein freies Luftbild, aber keinen freien Gebäudeumriss.`;
+}
+export function hinweisNurUmriss(name) {
+  return `Für ${name} gibt es einen freien Gebäudeumriss. Ein freies Luftbild ist dort nicht verfügbar.`;
+}
+export async function geokodiere(text, fetchImpl = fetch) {
+  const url = 'https://nominatim.openstreetmap.org/search?' + new URLSearchParams({
+    q: text, format: 'json', addressdetails: '1', limit: '1', countrycodes: 'de',
+  });
+  let res;
+  try { res = await fetchImpl(url, { headers: { Accept: 'application/json' } }); }
+  catch (e) { throw new Error('offline'); }
+  if (!res.ok) throw new Error('dienst');
+  const rows = await res.json();
+  return rows[0] || null;
+}
+export function utmAusWgs(lon, lat, zone) {
+  const a = 6378137;
+  const f = 1 / 298.257223563;
+  const k0 = 0.9996;
+  const e2 = f * (2 - f);
+  const ep2 = e2 / (1 - e2);
+  const lon0 = (zone * 6 - 183) * Math.PI / 180;
+  const latr = lat * Math.PI / 180;
+  const lonr = lon * Math.PI / 180;
+  const sin = Math.sin(latr);
+  const cos = Math.cos(latr);
+  const tan = Math.tan(latr);
+  const N = a / Math.sqrt(1 - e2 * sin * sin);
+  const T = tan * tan;
+  const C = ep2 * cos * cos;
+  const A = (lonr - lon0) * cos;
+  const e4 = e2 * e2;
+  const e6 = e4 * e2;
+  const M = a * ((1 - e2 / 4 - 3 * e4 / 64 - 5 * e6 / 256) * latr
+    - (3 * e2 / 8 + 3 * e4 / 32 + 45 * e6 / 1024) * Math.sin(2 * latr)
+    + (15 * e4 / 256 + 45 * e6 / 1024) * Math.sin(4 * latr)
+    - (35 * e6 / 3072) * Math.sin(6 * latr));
+  const east = k0 * N * (A + (1 - T + C) * A ** 3 / 6 + (5 - 18 * T + T * T + 72 * C - 58 * ep2) * A ** 5 / 120) + 500000;
+  const north = k0 * (M + N * tan * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * A ** 4 / 24 + (61 - 58 * T + T * T + 600 * C - 330 * ep2) * A ** 6 / 720));
+  return { e: east, n: north };
+}
+export function punktInRing(ring, e, n) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+    if ((yi > n) !== (yj > n) && e < ((xj - xi) * (n - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function ringFlaeche(ring) {
+  let a = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i], q = ring[(i + 1) % ring.length];
+    a += p[0] * q[1] - q[0] * p[1];
+  }
+  return Math.abs(a) / 2;
+}
+function schwerpunkt(ring) {
+  let e = 0, n = 0;
+  for (const p of ring) { e += p[0]; n += p[1]; }
+  return [e / ring.length, n / ring.length];
+}
+function gebaeudeTrifft(feature, e, n) {
+  const aussen = feature.rings.filter((r) => !r.hole);
+  const loecher = feature.rings.filter((r) => r.hole);
+  if (!aussen.some((r) => punktInRing(r.ring, e, n))) return false;
+  if (loecher.some((r) => punktInRing(r.ring, e, n))) return false;
+  return true;
+}
+export async function gebaeudeUmPunkt(land, e, n, fetchImpl = fetch) {
+  const pad = 40;
+  const box = { minE: e - pad, minN: n - pad, maxE: e + pad, maxN: n + pad };
+  const rows = await wfsKasten(land.wfs, land.gebaeude, box, land.crs, fetchImpl);
+  const solid = rows.filter((g) => g.rings.some((r) => !r.hole && r.ring.length >= 3));
+  const innen = solid.filter((g) => gebaeudeTrifft(g, e, n));
+  innen.sort((a, b) => ringFlaeche(a.rings.find((r) => !r.hole).ring) - ringFlaeche(b.rings.find((r) => !r.hole).ring));
+  let treffer = innen.slice(0, 8);
+  if (!treffer.length) {
+    let best = null;
+    let dist = 30;
+    for (const g of solid) {
+      const c = schwerpunkt(g.rings.find((r) => !r.hole).ring);
+      const d = Math.hypot(c[0] - e, c[1] - n);
+      if (d < dist) { dist = d; best = g; }
+    }
+    if (best) treffer = [best];
+  }
+  return { treffer, umfeld: solid };
 }

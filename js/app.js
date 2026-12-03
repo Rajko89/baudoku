@@ -8,12 +8,12 @@ import { mountEditor, rectify, fmtVal } from './measure.js';
 import { buildPdf } from './pdf.js';
 import { exportZip, importFile } from './backup.js';
 import { resyncProjectSketches } from './sketch.js';
-import { mountDraw, paintDoc } from './draw.js';
+import { mountDraw, paintDoc, paintAttribution } from './draw.js';
 import { sketchProposals, importLegacyStrokes, importLegacySketch, legacyStrokes, cloneSketchDoc, partSummary } from './plan.js';
-import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, luftbildAusschnitt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, ohneQuellenhinweis } from './kataster.js';
+import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, luftbildAusschnitt, luftbildUmPunkt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, ohneQuellenhinweis, geokodiere, landAus, utmAusWgs, gebaeudeUmPunkt, hinweisKeinDienst, hinweisNurLuft, hinweisNurUmriss } from './kataster.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.8.8';
+const APP_VERSION = 'baudoku-v1.8.9';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -399,7 +399,7 @@ async function viewProject(pid, tab, q) {
   if (tab === 'sketches') {
     T.innerHTML = `<h2 class="sec" style="text-transform:none;color:inherit;font-size:1.25rem">Skizze</h2>
       <div class="grid2"><button class="btn primary" id="newSheet">Leeres Blatt</button><button class="btn" id="copySketch">Skizze übernehmen</button></div>
-      <button class="btn block" id="kataster" style="margin-top:8px">Grundriss aus Kataster (NRW)</button>
+      <button class="btn block" id="kataster" style="margin-top:8px">Grundriss aus Kataster</button>
       <button class="btn block" id="editPhotos" style="margin-top:8px">Foto bearbeiten</button>
       <div id="copyBox"></div>
       <p class="small">Freie Skizze (leeres Blatt) und Zeichnen auf einem Foto nutzen denselben Editor. Eine übernommene Skizze ist eine eigene Kopie.</p>
@@ -696,12 +696,12 @@ async function copySketchFlow(pid) {
 }
 async function viewKataster(pid) {
   const project = await db.get('projects', pid); if (!project) return go('#/');
-  APP.innerHTML = header('Kataster NRW', { back: `#/p/${pid}?tab=sketches` }) + `<main>
-    <div class="card"><p>Gebäudeumriss aus dem amtlichen Liegenschaftskataster, ohne Maße. Dazu das Luftbild, wenn es angehakt ist.</p>
+  APP.innerHTML = header('Kataster', { back: `#/p/${pid}?tab=sketches` }) + `<main>
+    <div class="card"><p>Gebäudeumriss aus dem amtlichen Liegenschaftskataster, ohne Maße. Dazu das Luftbild, wenn es angehakt ist. Das Bundesland ergibt sich aus der Adresse.</p>
       <label class="f">Straße<input id="kStr" autocomplete="off" placeholder="Straße"></label>
       <div class="grid2"><label class="f">Hausnr.<input id="kNr" autocomplete="off" inputmode="text" placeholder="14"></label><label class="f">PLZ<input id="kPlz" autocomplete="off" inputmode="numeric" placeholder="33605"></label></div>
-      <label class="f">Ort<input id="kOrt" autocomplete="off" placeholder="Ort in NRW"></label>
-      <label class="chk"><input type="checkbox" id="kLuft" checked> Luftbild ins Projekt (DOP NRW)</label>
+      <label class="f">Ort<input id="kOrt" autocomplete="off" placeholder="Ort"></label>
+      <label class="chk"><input type="checkbox" id="kLuft" checked> Luftbild ins Projekt</label>
       <label class="chk"><input type="checkbox" id="kUmriss" checked> Gebäudeumriss auf dem Luftbild</label>
       <label class="chk"><input type="checkbox" id="kNachbarn"> Nachbargebäude in der Skizze</label>
       <label class="chk"><input type="checkbox" id="kFlur"> Flurstücksgrenzen in der Skizze</label>
@@ -715,10 +715,12 @@ async function viewKataster(pid) {
   let treffer = [];
   let gewaehlt = null;
   let umfeld = { gebaeude: [], flurstuecke: [] };
+  let aktuellesLand = null;
   const setMsg = (t) => { msg.textContent = t || ''; };
+  const landDerWahl = () => (gewaehlt?.land?.code && gewaehlt.land.code !== 'NW' ? gewaehlt.land : null);
   const preview = () => {
     const c = $('#kPreview');
-    if (!gewaehlt) { c.hidden = true; return; }
+    if (!gewaehlt || gewaehlt.nurLuft) { c.hidden = true; return; }
     c.hidden = false;
     const main = gewaehlt.rings.find((r) => !r.hole)?.ring;
     const holes = gewaehlt.rings.filter((r) => r.hole).map((r) => r.ring);
@@ -727,7 +729,7 @@ async function viewKataster(pid) {
       for (const g of umfeld.gebaeude) if (g.oid !== gewaehlt.oid) for (const r of g.rings) extras.push({ ring: r.ring, color: '#8ec8f5', dash: false });
     }
     if ($('#kFlur').checked) for (const f of umfeld.flurstuecke) for (const r of f.rings) extras.push({ ring: r.ring, color: '#9aa5b1', dash: true });
-    const doc = grundrissDokument({ main, holes, extras, measured: false, adresse: adresseText() });
+    const doc = grundrissDokument({ main, holes, extras, measured: false, adresse: adresseText(), attribution: landDerWahl()?.attribution || '' });
     const ctx = c.getContext('2d');
     ctx.fillStyle = '#e7eef5'; ctx.fillRect(0, 0, c.width, c.height);
     paintDoc(ctx, doc, c.width, c.height, null);
@@ -736,53 +738,116 @@ async function viewKataster(pid) {
     const plz = $('#kPlz').value.trim();
     return [$('#kStr').value.trim(), $('#kNr').value.trim()].filter(Boolean).join(' ') + (plz || $('#kOrt').value.trim() ? ', ' + [plz, $('#kOrt').value.trim()].filter(Boolean).join(' ') : '');
   }
+  function richteLand(land) {
+    const fremd = land && land.code !== 'NW';
+    $('#kFlur').closest('label').hidden = fremd && !land.flur;
+    $('#kNachbarn').closest('label').hidden = fremd && !land.gebaeude;
+    const dop = !fremd || !!land.dop;
+    const luft = $('#kLuft');
+    if (!dop) luft.checked = false;
+    else if (luft.disabled) luft.checked = true;
+    luft.disabled = !dop;
+    $('#kUmriss').disabled = !dop;
+    $('#kTake').textContent = 'Skizze anlegen';
+  }
+  function zeigeTreffer() {
+    $('#kHits').innerHTML = treffer.map((g, i) => `<button type="button" class="btn block kat-hit" data-hit="${i}" style="margin-top:6px">${esc(g.lage || adresseText())}${g.funktion ? ' · ' + esc(g.funktion) : ''}</button>`).join('');
+    $('#kHits').querySelectorAll('[data-hit]').forEach((b) => b.onclick = () => waehle(treffer[+b.dataset.hit]));
+  }
   async function waehle(f) {
     gewaehlt = f;
+    if (aktuellesLand && aktuellesLand.code !== 'NW') gewaehlt.land = aktuellesLand;
     $('#kTake').disabled = true;
+    $('#kTake').textContent = 'Skizze anlegen';
     setMsg('Umgebung wird geladen …');
     const main = f.rings.find((r) => !r.hole)?.ring;
     const box = bboxOf([main]);
     const pad = 20;
-    umfeld = await leseUmfeld({ minE: box.minE - pad, minN: box.minN - pad, maxE: box.maxE + pad, maxN: box.maxN + pad });
+    const rahmen = { minE: box.minE - pad, minN: box.minN - pad, maxE: box.maxE + pad, maxN: box.maxN + pad };
+    umfeld = await leseUmfeld(rahmen, fetch, landDerWahl());
     $('#kTake').disabled = false;
-    setMsg(`${f.lage || adresseText()} · ${f.funktion || 'Gebäude'}`);
+    const zusatz = landDerWahl() && !landDerWahl().dop ? ' ' + hinweisNurUmriss(landDerWahl().name) : '';
+    setMsg(`${f.lage || adresseText()} · ${f.funktion || 'Gebäude'}${zusatz}`);
     preview();
   }
-  $('#kSuch').onclick = async () => {
+  async function sucheNrw() {
     const street = $('#kStr').value.trim(), nr = $('#kNr').value.trim(), ort = $('#kOrt').value.trim();
-    gewaehlt = null; treffer = []; $('#kHits').innerHTML = ''; $('#kTake').disabled = true; $('#kPreview').hidden = true;
+    const gemeinden = await sucheGemeinden(ort);
+    if (!gemeinden.length) { setMsg(meldung('ausserhalb')); return; }
+    const ags = [...new Set(gemeinden.map((g) => g.ags).filter(Boolean))];
+    const alle = [];
+    for (const key of ags) alle.push(...await sucheGebaeude(key, street));
+    treffer = alle.filter((g) => g.rings.some((r) => !r.hole && r.ring.length >= 3) && lagePasst(g.lage, street, nr));
+    if (!treffer.length) { setMsg(meldung('keinGebaeude')); return; }
+    zeigeTreffer();
+    setMsg(treffer.length === 1 ? 'Ein Gebäude gefunden.' : `${treffer.length} Gebäude gefunden. Bitte eines wählen.`);
+    if (treffer.length === 1) await waehle(treffer[0]);
+  }
+  function nurLuftbild(land, punkt, text) {
+    gewaehlt = { nurLuft: true, land, punkt, rings: [] };
+    $('#kTake').disabled = !$('#kLuft').checked;
+    $('#kTake').textContent = 'Luftbild anlegen';
+    setMsg(text);
+  }
+  $('#kSuch').onclick = async () => {
+    const street = $('#kStr').value.trim(), nr = $('#kNr').value.trim(), ort = $('#kOrt').value.trim(), plz = $('#kPlz').value.trim();
+    gewaehlt = null; treffer = []; aktuellesLand = null; $('#kHits').innerHTML = ''; $('#kTake').disabled = true; $('#kTake').textContent = 'Skizze anlegen'; $('#kPreview').hidden = true;
+    richteLand(null);
     if (!street || !nr || !ort) { setMsg(meldung('adresse')); return; }
     if (navigator.onLine === false) { setMsg(meldung('offline')); return; }
     setMsg('Suche im Liegenschaftskataster …');
     try {
-      const gemeinden = await sucheGemeinden(ort);
-      if (!gemeinden.length) { setMsg(meldung('ausserhalb')); return; }
-      const ags = [...new Set(gemeinden.map((g) => g.ags).filter(Boolean))];
-      const alle = [];
-      for (const key of ags) alle.push(...await sucheGebaeude(key, street));
-      treffer = alle.filter((g) => g.rings.some((r) => !r.hole && r.ring.length >= 3) && lagePasst(g.lage, street, nr));
-      if (!treffer.length) { setMsg(meldung('keinGebaeude')); return; }
-      $('#kHits').innerHTML = treffer.map((g, i) => `<button type="button" class="btn block kat-hit" data-hit="${i}" style="margin-top:6px">${esc(g.lage || adresseText())}${g.funktion ? ' · ' + esc(g.funktion) : ''}</button>`).join('');
-      $('#kHits').querySelectorAll('[data-hit]').forEach((b) => b.onclick = () => waehle(treffer[+b.dataset.hit]));
+      let geo = null;
+      try { geo = await geokodiere([street, nr, plz, ort, 'Deutschland'].filter(Boolean).join(' ')); }
+      catch (e) { if (e.message === 'offline') { setMsg(meldung('offline')); return; } }
+      const land = geo ? landAus(geo.address) : null;
+      aktuellesLand = land;
+      richteLand(land);
+      if (!land || land.code === 'NW') { await sucheNrw(); return; }
+      if (!land.gebaeude && !land.dop) { setMsg(hinweisKeinDienst(land.name)); return; }
+      const punkt = utmAusWgs(+geo.lon, +geo.lat, land.zone);
+      if (!land.gebaeude) { nurLuftbild(land, punkt, hinweisNurLuft(land.name)); return; }
+      const fund = await gebaeudeUmPunkt(land, punkt.e, punkt.n);
+      treffer = fund.treffer;
+      umfeld = { gebaeude: fund.umfeld, flurstuecke: [] };
+      if (!treffer.length) {
+        if (land.dop) nurLuftbild(land, punkt, `Zur Adresse wurde kein Gebäudeumriss gefunden. Das Luftbild für ${land.name} kann trotzdem gespeichert werden.`);
+        else setMsg(meldung('keinGebaeude'));
+        return;
+      }
+      zeigeTreffer();
       setMsg(treffer.length === 1 ? 'Ein Gebäude gefunden.' : `${treffer.length} Gebäude gefunden. Bitte eines wählen.`);
       if (treffer.length === 1) await waehle(treffer[0]);
-    } catch (e) { setMsg(meldung(e.message === 'dienst' ? 'dienst' : 'dienst')); }
+    } catch (e) {
+      const name = aktuellesLand && aktuellesLand.code !== 'NW' ? aktuellesLand.name : '';
+      setMsg(name ? `Der Geodienst für ${name} ist gerade nicht erreichbar. Bitte später erneut versuchen.` : meldung('dienst'));
+    }
   };
-  for (const id of ['kNachbarn', 'kFlur']) $('#' + id).onchange = () => { if (gewaehlt) preview(); };
+  for (const id of ['kNachbarn', 'kFlur']) $('#' + id).onchange = () => { if (gewaehlt && !gewaehlt.nurLuft) preview(); };
+  $('#kLuft').onchange = () => { if (gewaehlt?.nurLuft) $('#kTake').disabled = !$('#kLuft').checked; };
   $('#kTake').onclick = async () => {
     if (!gewaehlt) return;
+    const adresse = adresseText();
+    const land = landDerWahl();
+    if (gewaehlt.nurLuft) {
+      try { await speichereLuftbild(pid, project, null, adresse, false, land, gewaehlt.punkt); }
+      catch (e) { console.error(e); setMsg(meldung('luftbild')); return; }
+      await touchProject(pid);
+      toast('Luftbild angelegt.');
+      go(`#/p/${pid}?tab=photos`);
+      return;
+    }
     const main = gewaehlt.rings.find((r) => !r.hole).ring;
     const holes = gewaehlt.rings.filter((r) => r.hole).map((r) => r.ring);
     const extras = [];
     if ($('#kNachbarn').checked) for (const g of umfeld.gebaeude) if (g.oid !== gewaehlt.oid) for (const r of g.rings) extras.push({ ring: r.ring, color: '#8ec8f5', dash: false });
     if ($('#kFlur').checked) for (const f of umfeld.flurstuecke) for (const r of f.rings) extras.push({ ring: r.ring, color: '#9aa5b1', dash: true });
-    const adresse = adresseText();
-    const blank = grundrissDokument({ main, holes, extras, adresse, measured: false });
+    const blank = grundrissDokument({ main, holes, extras, adresse, measured: false, attribution: land?.attribution || '' });
     const sheet = { id: uid(), projectId: pid, created: Date.now(), updated: Date.now(), title: `${adresse} blanko`, width: 1400, height: 1400, doc: blank, strokes: legacyStrokes(blank), nord: true };
     await db.put('sheets', sheet);
     let luftHinweis = '';
-    if ($('#kLuft').checked) {
-      try { await speichereLuftbild(pid, project, main, adresse, $('#kUmriss').checked); }
+    if ($('#kLuft').checked && (!land || land.dop)) {
+      try { await speichereLuftbild(pid, project, main, adresse, $('#kUmriss').checked, land, null); }
       catch (e) { console.error(e); luftHinweis = ' ' + meldung('luftbild'); }
     }
     await touchProject(pid);
@@ -790,14 +855,17 @@ async function viewKataster(pid) {
     go(`#/p/${pid}?tab=sketches`);
   };
 }
-async function speichereLuftbild(pid, project, ring, adresse, umriss) {
-  const box = luftbildAusschnitt(ring);
-  const res = await fetch(luftbildUrl(box));
+async function speichereLuftbild(pid, project, ring, adresse, umriss, land, punkt) {
+  const box = ring ? luftbildAusschnitt(ring) : luftbildUmPunkt(punkt.e, punkt.n);
+  const dienst = land?.dop ? land : undefined;
+  const res = await fetch(luftbildUrl(box, dienst));
   if (!res.ok) throw new Error('luftbild');
-  const bmp = await createImageBitmap(await res.blob());
+  const blob = await res.blob();
+  if (blob.type && !blob.type.includes('image')) throw new Error('luftbild');
+  const bmp = await createImageBitmap(blob);
   const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
   const g = c.getContext('2d'); g.drawImage(bmp, 0, 0);
-  if (umriss && ring.length) {
+  if (umriss && ring && ring.length) {
     g.lineJoin = 'round'; g.lineCap = 'round';
     g.beginPath();
     ring.forEach((p, i) => { const [x, y] = pixelAufBild(box, p[0], p[1]); i ? g.lineTo(x, y) : g.moveTo(x, y); });
@@ -805,17 +873,24 @@ async function speichereLuftbild(pid, project, ring, adresse, umriss) {
     g.strokeStyle = '#fff'; g.lineWidth = 5; g.stroke();
     g.strokeStyle = '#111'; g.lineWidth = 2; g.stroke();
   }
+  if (land?.attribution) paintAttribution(g, land.attribution, c.width - 8, c.height - 6, Math.max(12, c.width / 52));
   const original = await canvasToBlob(c, 'image/jpeg', 0.86);
   let flug = null;
-  try {
-    const info = await fetch(flugInfoUrl(box));
-    if (info.ok) flug = parseFlugdatum(await info.text());
-  } catch (e) { /* Datum bleibt leer */ }
+  const infoUrl = flugInfoUrl(box, dienst);
+  if (infoUrl) {
+    try {
+      const info = await fetch(infoUrl);
+      if (info.ok) flug = parseFlugdatum(await info.text());
+    } catch (e) { /* Datum bleibt leer */ }
+  }
   const s = await settings();
   const time = flug || Date.now();
   const r = await processImage(original, { projectName: project.name, firma: s.stampFirma ? s.firma : '', time, lat: null, lon: null, address: adresse, source: 'dop', timeKind: flug ? 'exif' : 'import', showTime: false, stamp: true });
   const datum = flug ? fmtDate(flug) : '';
-  const caption = [`Luftbild ${adresse}`, datum ? `Bildflug: ${datum}` : 'Aufnahmedatum nicht angegeben'].join('\n');
+  const zeilen = [`Luftbild ${adresse}`];
+  if (land?.attribution) zeilen.push(land.attribution);
+  zeilen.push(datum ? `Bildflug: ${datum}` : 'Aufnahmedatum nicht angegeben');
+  const caption = zeilen.join('\n');
   const rec = { id: uid(), projectId: pid, created: Date.now(), time, timeKind: flug ? 'exif' : 'import', lat: null, lon: null, acc: null, address: adresse, source: 'dop', caption, original, stamped: r.stamped, thumb: r.thumb, width: r.width, height: r.height, measure: emptyMeasure() };
   await db.put('photos', rec);
 }

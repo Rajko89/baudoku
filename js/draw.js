@@ -504,6 +504,26 @@ function paintSizeGrip(ctx, x, y, r, z = 1) {
   ctx.stroke();
   ctx.restore();
 }
+export function paintAttribution(ctx, text, right, bottom, size, maxWidth) {
+  if (!text) return;
+  let font = Math.max(10, Math.round(size || 12));
+  ctx.save();
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'bottom';
+  ctx.lineJoin = 'round';
+  const limit = Math.max(80, maxWidth || right - 12);
+  while (font > 9) {
+    ctx.font = `${font}px sans-serif`;
+    if (ctx.measureText(text).width <= limit) break;
+    font -= 1;
+  }
+  ctx.lineWidth = Math.max(2, font / 5);
+  ctx.strokeStyle = 'rgba(255,255,255,.92)';
+  ctx.fillStyle = '#4b5563';
+  ctx.strokeText(text, right, bottom);
+  ctx.fillText(text, right, bottom);
+  ctx.restore();
+}
 export function paintDoc(ctx, doc, w, h, selected) {
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   drawStrokes(ctx, (doc.strokes || []).map((s) => ({ points: s.points, width: s.width || 0.012, color: s.color })), w, h);
@@ -571,6 +591,7 @@ export function paintDoc(ctx, doc, w, h, selected) {
     ctx.fillText(f.text, f.x * w, f.y * h + 5);
   }
   paintLegend(ctx, doc, 0, 0, w, h, zDoc);
+  paintAttribution(ctx, doc.attribution, w - 16, h - 10, Math.max(12, w / 52), w - 32);
 }
 
 function docFrom(photo, sheet, sketch) {
@@ -1272,6 +1293,8 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       ctx2.fillText('∟', X(active.start.x) + 8 * z, Y(active.start.y) - 8 * z);
     }
     paintLegend(ctx2, d, X(0), Y(0), Math.max(1, X(1) - X(0)), Math.max(1, Y(1) - Y(0)), z);
+    const sheetW = Math.max(1, X(1) - X(0));
+    paintAttribution(ctx2, d.attribution, X(1) - 14, Y(1) - 8, Math.max(12, 13 * z), sheetW - 28);
   }
   function hitHandle(p) {
     if (!selectedEdge) return null;
@@ -2744,6 +2767,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     toolsOpen: () => toolsOpen,
     nodes: () => doc.nodes.length,
     texts: () => (doc.texts || []).map((t) => ({ text: t.text, x: t.x, y: t.y, ang: t.ang || 0 })),
+    attribution: () => doc.attribution || '',
     textGrip() {
       const t = (doc.texts || []).find((x) => x.id === selectedText);
       if (!t) return null;
