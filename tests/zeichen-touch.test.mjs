@@ -108,9 +108,11 @@ try {
     const canvas = await page.locator('#drawCanvas').boundingBox();
     const dock = await page.locator('#drawDock').boundingBox();
     assert.ok(canvas.y + canvas.height <= dock.y + 2, 'Werkzeugleiste liegt auf dem Bild');
-    for (const sel of ['#draw-undo', '#draw-redo', '#draw-delete', '#draw-snap', '#draw-dim', '#draw-marker', '#draw-symbols']) {
+    for (const sel of ['#draw-undo', '#draw-redo', '#draw-delete', '#draw-snap', '#draw-dim', '#draw-symbols']) {
       await hoehe(page, sel);
     }
+    assert.equal(await page.locator('#draw-rect').count(), 1);
+    assert.equal(await page.locator('#draw-rect').isHidden(), true);
     await page.screenshot({ path: join(art, `baudoku-werkzeuge-${tag}.png`) });
     await page.locator('#draw-dim').click();
     await zug(page, [await at(page, 0.18, 0.42), await at(page, 0.78, 0.44)], pointer);
@@ -142,6 +144,7 @@ try {
     for (const kind of ['leak', 'penetration']) assert.ok(arten.includes(kind), kind);
     await page.locator('#symbolBar').evaluate((el) => { el.scrollLeft = 0; });
     await page.screenshot({ path: join(art, `baudoku-symbole-${tag}.png`) });
+    if (await page.locator('#symbolBar').isHidden()) await page.locator('#draw-symbols').click();
     await page.locator('#draw-marker').click();
     await zug(page, [await at(page, 0.3, 0.25)], pointer);
     await page.locator('#drawForm').waitFor({ state: 'visible' });
@@ -246,7 +249,11 @@ try {
   }
   await page.locator('.tabs button', { hasText: 'Fotos' }).click();
   await page.locator('#bSketch').click();
-  await page.waitForFunction(() => document.querySelector('#drawTitle')?.textContent === 'Skizze' && document.querySelector('#drawCanvas')?.getBoundingClientRect().height > 80);
+  await page.waitForFunction(() => {
+    const title = document.querySelector('#drawTitle');
+    const canvas = document.querySelector('#drawCanvas');
+    return title?.childNodes[0]?.textContent?.trim() === 'Skizze' && canvas?.getBoundingClientRect().height > 80;
+  });
   const raster = await page.evaluate(() => {
     const c = document.querySelector('#drawCanvas');
     const g = c.getContext('2d');
@@ -266,7 +273,7 @@ try {
   assert.ok(raster.grau > 8 && raster.hell > 8, JSON.stringify(raster));
   await page.screenshot({ path: join(art, 'baudoku-skizze-390.png') });
   await page.locator('#draw-symbols').click();
-  await page.locator('#symbolBar button', { hasText: 'Kreis' }).click();
+  await page.locator('#symbolBar button', { hasText: 'Punkt' }).click();
   await page.locator('#draw-fold').click();
   await page.locator('#draw-save').click();
   await page.waitForFunction(() => document.querySelector('#drawMsg')?.textContent?.includes('Foto'));

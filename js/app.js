@@ -13,7 +13,7 @@ import { sketchProposals, importLegacyStrokes, importLegacySketch, legacyStrokes
 import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, luftbildAusschnitt, luftbildUmPunkt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, ohneQuellenhinweis, geokodiere, landAus, utmAusWgs, gebaeudeUmPunkt, hinweisKeinDienst, hinweisNurLuft, hinweisNurUmriss } from './kataster.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.8.9';
+const APP_VERSION = 'baudoku-v1.9.0';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {

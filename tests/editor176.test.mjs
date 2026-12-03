@@ -53,6 +53,7 @@ try {
     await page.locator('#drawInput').fill('frei');
     await page.locator('#drawForm button[type="submit"]').click();
     await page.waitForFunction(() => window.__baudoku.draw.texts().some((t) => t.text === 'frei' && t.ang === 0));
+    if (await page.locator('#symbolBar').isHidden()) await page.locator('#draw-symbols').click();
     await page.locator('#draw-arrow').click();
     await gesture([await at(0.18, 0.42), await at(0.55, 0.36)]);
     await page.locator('[data-arrow-label="Kamin"]').click();

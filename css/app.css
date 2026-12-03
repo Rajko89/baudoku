@@ -235,11 +235,15 @@ body:has(.me) .toast{top:calc(130px + var(--safe-t));bottom:auto}
 .draw-history button span{font-size:1.35rem;line-height:1}
 .draw-history button.on{background:var(--accent)}
 .draw-history button:disabled{opacity:.4}
-#symbolBar{display:flex;gap:6px;overflow-x:auto;padding:0 6px 6px;background:#1f2933}
+#symbolBar{display:flex;flex-direction:column;gap:4px;padding:0 0 6px;background:#1f2933}
 #symbolBar[hidden]{display:none!important}
-#symbolBar button{flex:0 0 auto;min-height:54px;min-width:84px;padding:0 10px;border:0;border-radius:12px;background:#2f3b47;color:#fff;font-weight:700}
+.sym-row{display:flex;gap:6px;overflow-x:auto;align-items:center;padding:0 6px}
+.sym-row em{flex:0 0 auto;color:#9aa5b1;font-style:normal;font-size:.75rem;min-width:58px}
+#symbolBar button{flex:0 0 auto;min-height:48px;min-width:84px;padding:0 10px;border:0;border-radius:12px;background:#2f3b47;color:#fff;font-weight:700}
 #symbolBar button.on{background:var(--accent)}
 .draw-tools{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;padding:6px;background:#1f2933}
+.draw-tools .tool-label,.draw-tools .tool-wide{grid-column:1 / -1}
+.draw-tools .tool-label{color:#9aa5b1;font-size:.72rem;font-weight:700;letter-spacing:.04em;padding:4px 4px 0}
 .draw-tools[hidden],.draw-keep[hidden]{display:none!important}
 .draw-keep{display:flex;gap:6px;padding:6px;background:#1f2933}
 .draw-keep button{flex:1;min-height:44px;border:0;border-radius:12px;background:#2f3b47;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer}

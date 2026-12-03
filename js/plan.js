@@ -99,28 +99,40 @@ export function layoutMeasureLabels(items) {
   const placed = (items || []).filter((it) => it && it.text).map((it, index) => {
     const dx = it.x2 - it.x1, dy = it.y2 - it.y1;
     const len = Math.hypot(dx, dy) || 1;
-    const ux = dx / len, uy = dy / len;
-    let ang = Math.atan2(uy, ux);
+    let ang = Math.atan2(dy, dx);
     if (ang > Math.PI / 2 || ang < -Math.PI / 2) ang += Math.PI;
-    const px = -Math.sin(ang), py = Math.cos(ang);
+    const nx = -dy / len, ny = dx / len;
     const short = (it.textWidth || 0) > len * 0.9;
     const font = it.font || 14;
     const textAng = short ? 0 : ang;
+    let side = index % 2 === 0 ? 1 : -1;
+    let locked = false;
+    if (isFinite(it.outX) && isFinite(it.outY) && (it.outX || it.outY)) {
+      const dot = it.outX * nx + it.outY * ny;
+      if (Math.abs(dot) > 1e-6) { side = dot > 0 ? 1 : -1; locked = true; }
+    }
     return {
-      ...it, len, px, py, ang: textAng, short, font,
+      ...it, len, nx, ny, ang: textAng, short, font, side, locked,
       mx: (it.x1 + it.x2) / 2, my: (it.y1 + it.y2) / 2,
-      side: index % 2 === 0 ? 1 : -1,
-      dist: short ? Math.max(font + 14, 22) : font * 0.85 + 6,
+      dist: short ? Math.max(font + 14, 22) : font * 0.85 + 8,
     };
   });
+  for (const p of placed) {
+    if (!p.locked) continue;
+    const dirx = Math.cos(p.ang), diry = Math.sin(p.ang);
+    const qx = -diry, qy = dirx;
+    const hw = (p.textWidth || p.font) / 2, hh = p.font / 2;
+    const reach = Math.abs(p.nx * dirx + p.ny * diry) * hw + Math.abs(p.nx * qx + p.ny * qy) * hh;
+    p.dist = Math.max(p.dist, reach + Math.max(14, p.font * 0.8));
+  }
   const boxOf = (p) => polyOf({
-    cx: p.mx + p.px * p.side * p.dist,
-    cy: p.my + p.py * p.side * p.dist,
+    cx: p.mx + p.nx * p.side * p.dist,
+    cy: p.my + p.ny * p.side * p.dist,
     w: (p.textWidth || p.font) + 8,
     h: p.font + 8,
     ang: p.ang,
   });
-  for (let pass = 0; pass < 10; pass++) {
+  for (let pass = 0; pass < 12; pass++) {
     let hit = false;
     for (let i = 0; i < placed.length; i++) {
       for (let j = i + 1; j < placed.length; j++) {
@@ -128,15 +140,16 @@ export function layoutMeasureLabels(items) {
         hit = true;
         const mover = placed[i].len <= placed[j].len ? placed[i] : placed[j];
         mover.dist += 10;
-        if (mover.dist > 72) { mover.side *= -1; mover.dist = Math.max(mover.font + 14, 22); }
+        if (mover.locked) { if (mover.dist > 96) mover.dist = 96; }
+        else if (mover.dist > 72) { mover.side *= -1; mover.dist = Math.max(mover.font + 14, 22); }
       }
     }
     if (!hit) break;
   }
   return placed.map((p) => ({
     id: p.id,
-    x: p.mx + p.px * p.side * p.dist,
-    y: p.my + p.py * p.side * p.dist,
+    x: p.mx + p.nx * p.side * p.dist,
+    y: p.my + p.ny * p.side * p.dist,
     ang: p.ang,
     text: p.text,
     font: p.font,
@@ -1024,6 +1037,62 @@ export function findCycles(doc) {
     cycles.push({ nodes: ids, sig, area: polyArea(ids.map((id) => nodeById(doc, id))) });
   }
   return cycles.filter((c) => c.area > 1e-6);
+}
+function interiorPoint(poly) {
+  let x = 0, y = 0;
+  for (const p of poly) { x += p.x; y += p.y; }
+  x /= poly.length; y /= poly.length;
+  if (pointIn(poly, x, y)) return { x, y };
+  const a = poly[0], b = poly[1];
+  const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len, ny = dx / len;
+  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+  for (const eps of [len * 0.08, len * 0.02, 0.004]) {
+    if (pointIn(poly, mx + nx * eps, my + ny * eps)) return { x: mx + nx * eps, y: my + ny * eps };
+    if (pointIn(poly, mx - nx * eps, my - ny * eps)) return { x: mx - nx * eps, y: my - ny * eps };
+  }
+  return { x, y };
+}
+function outsideSign(poly, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len, ny = dx / len;
+  const mx = (ax + bx) / 2, my = (ay + by) / 2;
+  for (const eps of [len * 0.04, len * 0.12, 0.0015]) {
+    const pos = pointIn(poly, mx + nx * eps, my + ny * eps);
+    const neg = pointIn(poly, mx - nx * eps, my - ny * eps);
+    if (pos !== neg) return { nx, ny, sign: pos ? -1 : 1 };
+  }
+  return null;
+}
+export function outwardNormals(doc) {
+  const cycles = findCycles(doc).map((c) => {
+    const poly = c.nodes.map((id) => nodeById(doc, id)).filter(Boolean);
+    return poly.length >= 3 ? { ...c, poly, pin: null } : null;
+  }).filter(Boolean);
+  for (const c of cycles) c.pin = interiorPoint(c.poly);
+  const hole = (c) => cycles.some((o) => o !== c && o.area > c.area * 1.05 && pointIn(o.poly, c.pin.x, c.pin.y));
+  const map = new Map();
+  for (const c of cycles) {
+    const intoVoid = hole(c);
+    for (let i = 0; i < c.nodes.length; i++) {
+      const idA = c.nodes[i], idB = c.nodes[(i + 1) % c.nodes.length];
+      const edge = (doc.edges || []).find((e) => (e.a === idA && e.b === idB) || (e.a === idB && e.b === idA));
+      if (!edge) continue;
+      const a = nodeById(doc, idA), b = nodeById(doc, idB);
+      const side = outsideSign(c.poly, a.x, a.y, b.x, b.y);
+      if (!side) continue;
+      const sign = intoVoid ? -side.sign : side.sign;
+      const next = { x: side.nx * sign, y: side.ny * sign };
+      const prev = map.get(edge.id);
+      if (!prev) map.set(edge.id, next);
+      else if (prev.x * next.x + prev.y * next.y < 0) map.set(edge.id, { conflict: true });
+    }
+  }
+  return map;
+}
+export function pointInFace(doc, x, y) {
+  return findCycles(doc).some((c) => pointIn(c.nodes.map((id) => nodeById(doc, id)), x, y));
 }
 export function cycleAt(doc, x, y) {
   const hits = findCycles(doc).filter((c) => pointIn(c.nodes.map((id) => nodeById(doc, id)), x, y));

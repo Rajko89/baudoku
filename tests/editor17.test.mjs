@@ -71,8 +71,10 @@ try {
     await gesture([await at(before.x, before.y), await at(before.x + 0.2, before.y + 0.05)]);
     const after = await page.evaluate(() => window.__baudoku.draw.texts()[0]);
     assert.ok(after.x > before.x + 0.08, tag + ' Text ' + JSON.stringify({ before, after }));
+    if (await page.locator('#symbolBar').isHidden()) await page.locator('#draw-symbols').click();
     await page.locator('#draw-rect').click();
     await gesture([await at(0.25, 0.7)]);
+    if (await page.locator('#symbolBar').isHidden()) await page.locator('#draw-symbols').click();
     await page.locator('#draw-circle').click();
     await gesture([await at(0.72, 0.7)]);
     const end = await page.evaluate(() => ({ edges: window.__baudoku.draw.edges(), shapes: window.__baudoku.draw.shapes(), texts: window.__baudoku.draw.texts().length }));

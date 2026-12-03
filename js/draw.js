@@ -7,7 +7,7 @@ import {
   emptyDoc, addLine, addStroke, addText, editText, moveText, deleteText, setMeasure, setEdgeStyle, toggleRight, setParallel,
   snapTarget, importLegacyStrokes, importLegacySketch, legacyStrokes,
   nodeById, edgeById, fmtNum, evaluateFaces, faceEvalAt, angleSnap, rightAtJoin, moveNode, moveEdge, setFaceOffset, suggestMeters, splitEdgeAtMany, parseSplitInput,
-  constrainEndpoint, placeEndpoint, deleteEdge, deleteConnected, connectedEdgeIds, splitEdgeAt, moveSplitPoint, isSplitNode, setEdgeName, edgeTitle, namedMeasure, addShape, patchShape, deleteShape, deleteStroke, symbolBox, fitSymbols, arrowSpan, uprightAngle, snapAngle, arrowLabelPlace, snapSymbolPoint, layoutMeasureLabels,
+  constrainEndpoint, placeEndpoint, deleteEdge, deleteConnected, connectedEdgeIds, splitEdgeAt, moveSplitPoint, isSplitNode, setEdgeName, edgeTitle, namedMeasure, addShape, patchShape, deleteShape, deleteStroke, symbolBox, fitSymbols, arrowSpan, uprightAngle, snapAngle, arrowLabelPlace, snapSymbolPoint, layoutMeasureLabels, outwardNormals, pointInFace,
   addDim, patchDim, deleteDim, setScaleFromDim, addMarker, patchMarker, deleteMarker,
 } from './plan.js';
 
@@ -80,7 +80,7 @@ export const LABELED_SYMBOLS = {
 export const SYMBOL_MIN = 0.035;
 export const SYMBOL_MIN_TINY = 0.018;
 export const SYMBOL_LEGACY = 0.075;
-const TINY_SYMBOLS = new Set(['gully', 'luefter']);
+const TINY_SYMBOLS = new Set(['gully', 'luefter', 'sekurant']);
 export function symbolSizeMin(kind) {
   return TINY_SYMBOLS.has(kind) ? SYMBOL_MIN_TINY : SYMBOL_MIN;
 }
@@ -96,13 +96,20 @@ export function labeledMarkFont(side, mark) {
 }
 const LABELED_KINDS = new Set(Object.keys(LABELED_SYMBOLS));
 function isStamp(kind) { return ICON_KINDS.has(kind) || LABELED_KINDS.has(kind); }
-const SYMBOL_BUTTONS = [
-  ['arrow', 'Pfeil'], ['mark', 'Kreis'], ['leak', 'Undicht'], ['penetration', 'Durchdringung'],
+const FORM_TOOLS = [
+  ['rect', 'Quadrat', 'draw-rect'],
+  ['circle', 'Kreis', 'draw-circle'],
+  ['arrow', 'Pfeil', 'draw-arrow'],
+  ['marker', 'Marker', 'draw-marker'],
+];
+const STAMP_BUTTONS = [
+  ['mark', 'Punkt'], ['leak', 'Undicht'], ['penetration', 'Durchdringung'],
   ['gully', 'Gully'], ['luefter', 'Lüfter'], ['sekurant', 'Sekurant'],
   ['kamin', 'Kamin'], ['lichtkuppel', 'Lichtkuppel'], ['fenster', 'Fenster'],
 ];
+const SYMBOL_BUTTONS = [...FORM_TOOLS.map(([k, name]) => [k, name]), ...STAMP_BUTTONS];
 const LEGEND_NAMES = {
-  arrow: 'Pfeil', mark: 'Kreis', damage: 'Schaden', leak: 'Undicht', water: 'Wasserlauf', gutter: 'Dachrinne', penetration: 'Durchdringung',
+  arrow: 'Pfeil', mark: 'Punkt', damage: 'Schaden', leak: 'Undicht', water: 'Wasserlauf', gutter: 'Dachrinne', penetration: 'Durchdringung',
   gully: 'Gully', luefter: 'Lüfter', sekurant: 'Sekurant', kamin: 'Kamin', lichtkuppel: 'Lichtkuppel', fenster: 'Fenster',
 };
 const LEGEND_ORDER = Object.keys(LEGEND_NAMES);
@@ -456,6 +463,7 @@ function edgeLabelText(e, ann) {
 }
 function paintMeasureLabels(ctx, doc, X, Y, ann, fontPx) {
   const items = [];
+  const normals = outwardNormals(doc);
   ctx.save();
   ctx.font = `700 ${fontPx}px sans-serif`;
   for (const e of doc.edges || []) {
@@ -463,9 +471,12 @@ function paintMeasureLabels(ctx, doc, X, Y, ann, fontPx) {
     if (!a || !b) continue;
     const lab = edgeLabelText(e, ann);
     if (!lab) continue;
+    const n = normals.get(e.id);
+    const outX = n && !n.conflict ? X(a.x + n.x) - X(a.x) : undefined;
+    const outY = n && !n.conflict ? Y(a.y + n.y) - Y(a.y) : undefined;
     items.push({
       id: e.id, x1: X(a.x), y1: Y(a.y), x2: X(b.x), y2: Y(b.y),
-      text: lab.text, textWidth: ctx.measureText(lab.text).width, font: fontPx, color: lab.color,
+      text: lab.text, textWidth: ctx.measureText(lab.text).width, font: fontPx, color: lab.color, outX, outY,
     });
   }
   ctx.restore();
@@ -719,22 +730,21 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <button type="button" id="draw-symbol-snap" aria-pressed="false"><span>⌖</span>Symbole an Linien</button>
     </div>
     <div id="symbolBar" hidden>
-      ${SYMBOL_BUTTONS.map(([k, name]) => `<button type="button" data-sym="${k}">${name}</button>`).join('')}
+      <div class="sym-row"><em>Formen</em>${FORM_TOOLS.map(([k, name, id]) => `<button type="button" id="${id}" data-sym="${k}">${name}</button>`).join('')}</div>
+      <div class="sym-row"><em>Gebäude</em>${STAMP_BUTTONS.map(([k, name]) => `<button type="button" data-sym="${k}">${name}</button>`).join('')}</div>
     </div>
     <div class="draw-tools">
+      <button type="button" id="draw-symbols" class="tool-wide"><span>◉</span>Symbole</button>
+      <span class="tool-label">Zeichnen</span>
       <button type="button" id="draw-pen"><span>✎</span>Stift</button>
       <button type="button" id="draw-line" class="on"><span>／</span>Linie</button>
       <button type="button" id="draw-erase" aria-label="Linie löschen"><span>⌫</span>Linie löschen</button>
       <button type="button" id="draw-free"><span>∿</span>Freie Linie</button>
       <button type="button" id="draw-edit"><span>✥</span>Bearbeiten</button>
-      <button type="button" id="draw-rect"><span>▢</span>Quadrat</button>
-      <button type="button" id="draw-circle"><span>○</span>Kreis</button>
-      <button type="button" id="draw-arrow"><span>➜</span>Pfeil</button>
       <button type="button" id="draw-text"><span>T</span>Text</button>
+      <span class="tool-label">Maße</span>
       <button type="button" id="draw-measure"><span>↔</span>Maß</button>
       <button type="button" id="draw-dim"><span>⇔</span>Maßkette</button>
-      <button type="button" id="draw-marker"><span>1</span>Marker</button>
-      <button type="button" id="draw-symbols"><span>◉</span>Symbole</button>
       <button type="button" id="draw-scale"><span>≡</span>Maßstab</button>
       <button type="button" id="draw-area"><span>▢</span>Fläche</button>
       ${photo ? '<button type="button" id="draw-photo"><span>▣</span><b>Foto aus</b></button>' : ''}
@@ -2200,6 +2210,9 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
         if (marker) openForm('marker', marker.note || '');
       } else paint();
     } else if (act.tool === 'symbol') {
+      const raw = act.raw || [act.x0, act.y0];
+      const dragged = cssDist(act.x0, act.y0, raw[0], raw[1]) > 14;
+      if (dragged && (act.kind === 'rect' || act.kind === 'circle')) { paint(); return; }
       const spot = act.place || placeSymbolPoint(act.x0, act.y0);
       await commit(addShape(doc, symbolAt(act.kind, spot.x, spot.y)));
       selectedShape = doc.shapes?.[doc.shapes.length - 1]?.id || null;
@@ -2384,9 +2397,6 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   };
   el.querySelector('#draw-free').onclick = () => { tool = 'free'; lineDash = true; paint(); };
   el.querySelector('#draw-edit').onclick = () => { tool = 'edit'; paint(); };
-  el.querySelector('#draw-rect').onclick = () => { tool = 'rect'; paint(); };
-  el.querySelector('#draw-circle').onclick = () => { tool = 'circle'; paint(); };
-  el.querySelector('#draw-arrow').onclick = () => { tool = 'arrow'; paint(); };
   el.querySelector('#draw-text').onclick = () => { tool = 'text'; paint(); };
   el.querySelector('#penBar').addEventListener('click', async (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
@@ -2447,7 +2457,6 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   });
   el.querySelector('#draw-measure').onclick = () => { tool = 'measure'; paint(); };
   el.querySelector('#draw-dim').onclick = () => { tool = 'dim'; symbolsOpen = false; paint(); };
-  el.querySelector('#draw-marker').onclick = () => { tool = 'marker'; symbolsOpen = false; paint(); };
   el.querySelector('#draw-symbols').onclick = () => { symbolsOpen = !symbolsOpen; paint(); };
   el.querySelector('#draw-scale').onclick = async () => {
     if (!selectedDim) { msg = 'Zuerst eine Maßkette mit festem Wert antippen.'; paint(); return; }
@@ -2521,6 +2530,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     if (!b) return;
     const kind = b.dataset.sym;
     tool = kind;
+    if (FORM_TOOLS.some(([k]) => k === kind)) { paint(); return; }
     const n = (doc.shapes || []).length;
     const labeled = !!LABELED_SYMBOLS[kind];
     const slots = [[0.16, 0.2], [0.5, 0.2], [0.84, 0.2], [0.16, 0.58], [0.5, 0.58], [0.84, 0.58]];
@@ -2738,6 +2748,24 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       });
     },
     edges: () => doc.edges.length,
+    measureLabels() {
+      const normals = outwardNormals(doc);
+      const items = [];
+      for (const e of doc.edges || []) {
+        const a = nodeById(doc, e.a), b = nodeById(doc, e.b);
+        if (!a || !b) continue;
+        const lab = edgeLabelText(e, ann);
+        if (!lab) continue;
+        const n = normals.get(e.id);
+        items.push({
+          id: e.id, x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+          text: lab.text, textWidth: 0.055, font: 0.016,
+          outX: n && !n.conflict ? n.x : undefined,
+          outY: n && !n.conflict ? n.y : undefined,
+        });
+      }
+      return layoutMeasureLabels(items).map((l) => ({ id: l.id, x: l.x, y: l.y, text: l.text, inside: pointInFace(doc, l.x, l.y) }));
+    },
     edgeEnds: () => doc.edges.map((e) => { const a = nodeById(doc, e.a), b = nodeById(doc, e.b); const look = edgeLook(e); return { label: e.label, name: e.name || '', title: edgeTitle(e), measureText: namedMeasure(e), x1: a?.x, y1: a?.y, x2: b?.x, y2: b?.y, free: !!e.free, m: e.measure ? e.measure.value : null, unit: e.measure?.unit || null, color: look.color, dash: look.dash }; }),
     shapes: () => (doc.shapes || []).map((s) => ({ kind: s.kind, x: s.x, y: s.y, x2: s.x2, y2: s.y2, text: s.text || '', side: s.side === -1 ? -1 : 1, w: s.w, h: s.h, d: s.d, color: s.color, dash: !!s.dash, symbol: !!s.symbol })),
     dims: () => (doc.dims || []).map((d) => ({ ...d, text: dimCaption(d) })),

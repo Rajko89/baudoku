@@ -60,8 +60,10 @@ try {
     await measure(0.48, 0.26, '8,50');
     await measure(0.78, 0.46, '4,20');
     await page.waitForFunction(() => (window.__baudoku.draw.faces()[0]?.text || '').includes('35,70'));
+    if (await page.locator('#symbolBar').isHidden()) await page.locator('#draw-symbols').click();
     await page.locator('#draw-rect').click();
     await gesture([await at(0.4, 0.46)]);
+    if (await page.locator('#symbolBar').isHidden()) await page.locator('#draw-symbols').click();
     await page.locator('#draw-arrow').click();
     await gesture([await at(0.68, 0.5), await at(0.46, 0.46)]);
     const drawn = await page.evaluate(() => window.__baudoku.draw.shapes().find((s) => s.kind === 'arrow'));
@@ -79,6 +81,7 @@ try {
     await page.locator('#drawInput').fill('Kamin');
     await page.locator('#drawForm button[type="submit"]').click();
     await page.waitForFunction(() => window.__baudoku.draw.shapes().some((s) => s.kind === 'arrow' && s.text === 'Kamin'));
+    if (await page.locator('#symbolBar').isHidden()) await page.locator('#draw-symbols').click();
     await page.locator('#draw-arrow').click();
     await gesture([await at(0.28, 0.36)]);
     const both = await page.evaluate(() => window.__baudoku.draw.shapes().filter((s) => s.kind === 'arrow'));

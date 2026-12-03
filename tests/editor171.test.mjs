@@ -44,8 +44,10 @@ try {
       for (const p of pts.slice(1)) await fire('pointermove', p);
       await fire('pointerup', pts[pts.length - 1]);
     };
+    if (await page.locator('#symbolBar').isHidden()) await page.locator('#draw-symbols').click();
     await page.locator('#draw-rect').click();
     await gesture([await at(0.3, 0.35)]);
+    if (await page.locator('#symbolBar').isHidden()) await page.locator('#draw-symbols').click();
     await page.locator('#draw-circle').click();
     await gesture([await at(0.68, 0.42)]);
     const placed = await page.evaluate(() => ({ sheet: window.__baudoku.draw.sheet(), shapes: window.__baudoku.draw.shapes() }));
@@ -70,6 +72,7 @@ try {
     const moved = await page.evaluate(() => window.__baudoku.draw.shapes().find((s) => s.kind === 'circle'));
     assert.equal(moved.d, before, tag + ' Größe blieb');
     assert.ok(moved.x > circle.x + 0.05, tag + ' verschoben ' + JSON.stringify({ circle, moved }));
+    if (await page.locator('#symbolBar').isHidden()) await page.locator('#draw-symbols').click();
     await page.locator('#draw-circle').click();
     const n0 = await page.evaluate(() => window.__baudoku.draw.shapes().length);
     await gesture([await at(0.15, 0.8), await at(0.55, 0.8)]);

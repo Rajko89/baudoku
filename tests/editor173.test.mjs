@@ -69,8 +69,10 @@ try {
     await page.locator('#drawInput').fill('Kamin');
     await page.locator('#drawForm button[type="submit"]').click();
     await page.waitForFunction(() => window.__baudoku.draw.texts().some((t) => t.text === 'Kamin'));
+    if (await page.locator('#symbolBar').isHidden()) await page.locator('#draw-symbols').click();
     await page.locator('#draw-circle').click();
     await gesture([await at(face.x, face.y)]);
+    if (await page.locator('#symbolBar').isHidden()) await page.locator('#draw-symbols').click();
     await page.locator('#draw-rect').click();
     await gesture([await at(0.35, 0.4)]);
     await gesture([await at(0.5, 0.32)]);
@@ -116,6 +118,7 @@ try {
     await page.waitForSelector('[data-draw]');
     await page.locator('[data-draw]').click();
     await page.waitForFunction(() => window.__baudoku.draw && document.querySelector('#drawCanvas')?.getBoundingClientRect().height > 80);
+    if (await page.locator('#symbolBar').isHidden()) await page.locator('#draw-symbols').click();
     await page.locator('#draw-circle').click();
     await gesture([await at(0.5, 0.5)]);
     const onPhoto = await page.evaluate(() => window.__baudoku.draw.shapes());

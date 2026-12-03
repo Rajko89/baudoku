@@ -67,6 +67,7 @@ try {
     const turned = await page.evaluate(() => window.__baudoku.draw.texts()[0]);
     const delta = Math.atan2(Math.sin(turned.ang - aim.ang), Math.cos(turned.ang - aim.ang));
     assert.ok(Math.abs(delta) < 0.2 || Math.abs(Math.abs(delta) - Math.PI) < 0.2, tag + ' entlang der Linie ' + JSON.stringify({ turned, aim }));
+    if (await page.locator('#symbolBar').isHidden()) await page.locator('#draw-symbols').click();
     await page.locator('#draw-arrow').click();
     await gesture([await at(0.62, 0.42), await at(0.4, 0.36)]);
     await page.locator('[data-arrow-label="Kamin"]').waitFor();
@@ -86,6 +87,7 @@ try {
     assert.equal(followed.text, 'Kamin', tag);
     assert.ok(Math.abs(followed.x - first.x) < 0.03, tag + ' Ende bleibt');
     assert.ok(Math.hypot(followed.x2 - first.x2, followed.y2 - first.y2) > 0.05, tag + ' Spitze folgt ' + JSON.stringify({ first, followed }));
+    if (await page.locator('#symbolBar').isHidden()) await page.locator('#draw-symbols').click();
     await page.locator('#draw-arrow').click();
     await gesture([await at(0.22, 0.3), await at(0.48, 0.22)]);
     await page.locator('[data-arrow-label="Dachfenster"]').click();
