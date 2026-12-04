@@ -80,6 +80,7 @@ export const LABELED_SYMBOLS = {
   sekurant: { label: 'Sekurant', shape: 'circle', color: '#2b8a3e' },
   kamin: { label: 'Kamin', shape: 'rect', mark: 'K' },
   lichtkuppel: { label: 'Lichtkuppel', shape: 'rect', mark: 'LK' },
+  dachausstieg: { label: 'Dachausstieg', shape: 'rect', mark: 'DA' },
   fenster: { label: 'Fenster', shape: 'rect' },
 };
 export const SYMBOL_MIN = 0.035;
@@ -110,12 +111,12 @@ const FORM_TOOLS = [
 const STAMP_BUTTONS = [
   ['mark', 'Punkt'], ['leak', 'Undicht'], ['penetration', 'Durchdringung'],
   ['gully', 'Gully'], ['luefter', 'Lüfter'], ['sekurant', 'Sekurant'],
-  ['kamin', 'Kamin'], ['lichtkuppel', 'Lichtkuppel'], ['fenster', 'Fenster'],
+  ['kamin', 'Kamin'], ['lichtkuppel', 'Lichtkuppel'], ['dachausstieg', 'Dachausstieg'], ['fenster', 'Fenster'],
 ];
 const SYMBOL_BUTTONS = [...FORM_TOOLS.map(([k, name]) => [k, name]), ...STAMP_BUTTONS];
 const LEGEND_NAMES = {
   arrow: 'Pfeil', mark: 'Punkt', damage: 'Schaden', leak: 'Undicht', water: 'Wasserlauf', gutter: 'Dachrinne', penetration: 'Durchdringung',
-  gully: 'Gully', luefter: 'Lüfter', sekurant: 'Sekurant', kamin: 'Kamin', lichtkuppel: 'Lichtkuppel', fenster: 'Fenster',
+  gully: 'Gully', luefter: 'Lüfter', sekurant: 'Sekurant', kamin: 'Kamin', lichtkuppel: 'Lichtkuppel', dachausstieg: 'Dachausstieg', fenster: 'Fenster',
 };
 const LEGEND_ORDER = Object.keys(LEGEND_NAMES);
 function edgeLook(e) {
@@ -620,9 +621,9 @@ function paintFaceLocks(ctx, doc, X, Y, z = 1) {
       x += n.x; y += n.y;
     }
     x /= c.nodes.length; y /= c.nodes.length;
-    const s = Math.max(12, 14 * z);
+    const s = Math.max(9, 10 * z);
     ctx.save();
-    ctx.translate(X(x), Y(y));
+    ctx.translate(X(x), Y(y) - (18 * z + s));
     ctx.lineWidth = Math.max(1.6, 1.8 * z);
     ctx.strokeStyle = '#1f2933';
     ctx.fillStyle = 'rgba(255,255,255,.94)';

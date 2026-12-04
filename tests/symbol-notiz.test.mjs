@@ -31,10 +31,14 @@ test('K und LK bleiben im Verhältnis zur kleinsten Fläche lesbar', () => {
   const side = 18;
   const k = labeledMarkFont(side, 'K');
   const lk = labeledMarkFont(side, 'LK');
+  const da = labeledMarkFont(side, 'DA');
   assert.ok(k < side);
   assert.ok(lk < side * 0.6);
+  assert.ok(da < side * 0.6);
   assert.ok(k > 8);
   assert.ok(lk > 6);
+  assert.ok(da > 6);
+  assert.equal(symbolSizeMin('dachausstieg'), SYMBOL_MIN);
 });
 
 test('ein Symbol neben einer Linie springt ohne Einrasten nicht auf die Linie', () => {
