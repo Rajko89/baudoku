@@ -54,6 +54,11 @@ label.f{display:block;margin-bottom:12px;font-weight:600;font-size:.92rem}
 label.f input,label.f textarea,label.f select,.inp{display:block;width:100%;margin-top:4px;min-height:52px;padding:10px 12px;border:2px solid var(--line);border-radius:12px;background:#fff;font-weight:400;font-size:1rem}
 textarea.inp,label.f textarea{min-height:110px;resize:vertical}
 input:focus,textarea:focus,select:focus{outline:none;border-color:var(--accent)}
+.geb h2{margin:0 0 4px}
+.geb-feld{margin-top:10px}
+.geb-feld .inp:placeholder-shown{background:#f6f7f8;border-style:dashed;border-color:#c5ced6}
+.geb-feld .inp::placeholder{color:#8b97a3}
+.geb-feld textarea.inp{min-height:88px}
 .search{position:relative;margin-bottom:12px}
 .search input{padding-left:44px}
 .search:before{content:"🔍";position:absolute;left:14px;top:50%;transform:translateY(-50%);opacity:.6}

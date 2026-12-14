@@ -8,6 +8,7 @@ import { measureValue, realMapper, planeSummary, PLANE_HINT, PLANE_ONE } from '.
 import { renderSketch } from './sketch.js';
 import { renderDoc, blankCanvas } from './draw.js';
 import { importLegacyStrokes, evaluateCycle, findCycles, partSummary } from './plan.js';
+import { gebaeudeZeilen } from './gebaeude.js';
 import { computeFace, formatCalcText, scaleWarning } from './sketch-calc.js';
 
 const M = 15, PW = 210, PH = 297, CW = PW - 2 * M;
@@ -154,10 +155,26 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
     }
   }
 
-  /* Notizen */
+  /* Notizen: Gebäudedaten zuerst, danach die freien Notizen. Leere Gebäudedaten entfallen. */
   const loseNotizen = opts.includePhotos ? notes.filter((n) => !(n.photoId && photoNo.has(n.photoId))) : notes;
-  if (opts.includeNotes && loseNotizen.length) {
+  const gebaeude = opts.includeNotes ? gebaeudeZeilen(project) : [];
+  if (opts.includeNotes && (gebaeude.length || loseNotizen.length)) {
     newPage(); h1('Notizen');
+    if (gebaeude.length) {
+      txt('Gebäudedaten', 13, 'bold');
+      gebaeude.forEach((z) => {
+        const wert = z.einheit ? `${z.wert} ${z.einheit}` : z.wert;
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+        const lines = doc.splitTextToSize(wert, CW - 58);
+        const lh = 4.6;
+        need(lh * lines.length + 2);
+        doc.setFont('helvetica', 'bold'); doc.setTextColor(...GREY); doc.text(z.label, M, y + lh);
+        doc.setFont('helvetica', 'normal'); doc.setTextColor(20, 24, 29); doc.text(lines, M + 58, y + lh);
+        y += lh * lines.length + 1.4;
+        doc.setDrawColor(225, 228, 232); doc.setLineWidth(0.15); doc.line(M, y, M + CW, y); y += 1.6;
+      });
+      y += 2;
+    }
     [...loseNotizen].sort((a, b) => a.created - b.created).forEach(n => {
       need(14);
       const ref = !opts.includePhotos && n.photoId && photoNo.has(n.photoId) ? `  ·  zu Foto Nr. ${photoNo.get(n.photoId)}` : '';

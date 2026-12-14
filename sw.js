@@ -23,6 +23,7 @@ const ASSET_PATHS = [
   './js/plan.js',
   './js/kataster.js',
   './js/pdf-skizze.js',
+  './js/gebaeude.js',
   './vendor/jspdf.umd.min.js',
   './vendor/jszip.min.js',
   './icons/icon-192.png',

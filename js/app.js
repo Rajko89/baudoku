@@ -12,6 +12,7 @@ import { mountDraw, paintDoc, paintAttribution } from './draw.js';
 import { sketchProposals, importLegacyStrokes, importLegacySketch, legacyStrokes, cloneSketchDoc, partSummary } from './plan.js';
 import { skizzeAusPdf } from './pdf-skizze.js';
 import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, luftbildAusschnitt, luftbildUmPunkt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, ohneQuellenhinweis, geokodiere, landAus, utmAusWgs, gebaeudeUmPunkt, hinweisKeinDienst, hinweisNurLuft, hinweisNurUmriss } from './kataster.js';
+import { gebaeudeAus, GEBAEUDE_FELDER } from './gebaeude.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
 const APP_VERSION = 'baudoku-v1.9.5';
@@ -332,13 +333,55 @@ async function viewProject(pid, tab, q) {
     const noteSet = await settings();
     const pre = q.get('photo') || '';
     const opts = `<option value="">– kein Foto –</option>` + photos.map((x, i) => `<option value="${x.id}" ${x.id === pre ? 'selected' : ''}>Foto ${i + 1}${x.caption ? ': ' + esc(ohneQuellenhinweis(x.caption).slice(0, 40)) : ' · ' + photoWhen(x, noteSet)}</option>`).join('');
-    T.innerHTML = `<div class="card"><textarea class="inp" id="nt" placeholder="Notiz eingeben … (Tipp: Mikrofon der Tastatur zum Diktieren)"></textarea>
+    const geb = gebaeudeAus(p);
+    const felder = GEBAEUDE_FELDER.map((f) => {
+      const id = `geb-${f.key}`;
+      const einheit = f.unit ? ` (${f.unit})` : '';
+      const wert = esc(geb[f.key]);
+      const feld = f.lang
+        ? `<textarea class="inp" id="${id}" data-geb="${f.key}" placeholder="noch offen">${wert}</textarea>`
+        : `<input class="inp" id="${id}" data-geb="${f.key}" value="${wert}" placeholder="noch offen" ${f.decimal ? 'inputmode="decimal" enterkeyhint="done"' : ''} autocomplete="off">`;
+      return `<label class="f geb-feld">${esc(f.label)}${einheit}${feld}</label>`;
+    }).join('');
+    T.innerHTML = `<section class="card geb" id="gebaeude"><h2>Gebäudedaten</h2>
+      <p class="small">Feste Liste für dieses Dach. Leere Felder sind noch offen und werden automatisch gespeichert.</p>
+      ${felder}</section>
+      <h3 class="sec">Notizen</h3>
+      <div class="card"><textarea class="inp" id="nt" placeholder="Notiz eingeben … (Tipp: Mikrofon der Tastatur zum Diktieren)"></textarea>
       <select class="inp" id="nph" style="margin-top:8px">${opts}</select>
       <button class="btn primary block" id="nsave" style="margin-top:8px">Notiz speichern</button></div>
       <div id="nlist">${notes.map(n => { const ph = photos.find(x => x.id === n.photoId);
         return `<div class="card note"><div class="nh"><span class="small"><b>${noteStamp(n.created, n.updated)}</b>${ph ? ` · Foto ${no.get(ph.id)}` : ''}</span>
         <span>${ph ? `<span class="nt" data-nav="#/photo/${ph.id}" style="display:inline-block;vertical-align:middle;background-image:url(${url(ph.thumb)})"></span>` : ''}<button class="ib" style="color:var(--dark)" data-edit="${n.id}" aria-label="Bearbeiten">✎</button></span></div>${esc(n.text)}</div>`; }).join('') || '<div class="empty">Noch keine Notizen.</div>'}</div>`;
-    $('#nsave').onclick = async () => { const t = $('#nt').value.trim(); if (!t) return toast('Notiz ist leer'); await db.put('notes', { id: uid(), projectId: pid, created: Date.now(), updated: Date.now(), text: t, photoId: $('#nph').value || null }); await touchProject(pid); toast('Notiz gespeichert'); history.replaceState(null, '', `#/p/${pid}?tab=notes`); reload(); };
+    let gebTimer = 0;
+    const speichereGebaeude = async () => {
+      const fresh = await db.get('projects', pid);
+      if (!fresh) return;
+      const next = gebaeudeAus(fresh);
+      for (const f of GEBAEUDE_FELDER) {
+        const el = document.getElementById(`geb-${f.key}`);
+        if (el) next[f.key] = el.value;
+      }
+      fresh.gebaeude = next;
+      fresh.updated = Date.now();
+      await db.put('projects', fresh);
+    };
+    $('#gebaeude').addEventListener('input', () => {
+      clearTimeout(gebTimer);
+      gebTimer = setTimeout(() => { speichereGebaeude().catch(() => {}); }, 250);
+    });
+    $('#gebaeude').addEventListener('change', () => { clearTimeout(gebTimer); speichereGebaeude().catch(() => {}); });
+    $('#nsave').onclick = async () => {
+      clearTimeout(gebTimer);
+      await speichereGebaeude();
+      const t = $('#nt').value.trim();
+      if (!t) return toast('Notiz ist leer');
+      await db.put('notes', { id: uid(), projectId: pid, created: Date.now(), updated: Date.now(), text: t, photoId: $('#nph').value || null });
+      await touchProject(pid);
+      toast('Notiz gespeichert');
+      history.replaceState(null, '', `#/p/${pid}?tab=notes`);
+      reload();
+    };
     $$('[data-edit]').forEach(b => b.onclick = async () => {
       const n = notes.find(x => x.id === b.dataset.edit);
       const r = await modal({ title: 'Notiz bearbeiten', fields: [{ name: 'text', label: 'Text', type: 'textarea', value: n.text }, { name: 'photoId', label: 'Foto', type: 'select', value: n.photoId || '', options: [{ value: '', label: '– kein Foto –' }, ...photos.map((x, i) => ({ value: x.id, label: `Foto ${i + 1}${x.caption ? ': ' + x.caption.slice(0, 40) : ''}` }))] }],
