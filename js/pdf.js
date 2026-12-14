@@ -107,6 +107,65 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
     const maxH = PH - 25 - y - 6; if (maxH > 50) { let w = CW, h = w * j.h / j.w; if (h > maxH) { h = maxH; w = h * j.w / j.h; } doc.addImage(j.data, 'JPEG', M + (CW - w) / 2, y + 6, w, h); }
   }
 
+
+  if (opts.includeSheets !== false && sheets.length) {
+    for (const sh of sheets) {
+      progress(sh.title || 'Freie Skizze');
+      newPage(); h1(sh.title || 'Freie Skizze');
+      const drawn = sh.doc || importLegacyStrokes(sh.strokes || []);
+      const c = renderDoc(blankCanvas(sh.width || 1000, sh.height || 1400), drawn, { hidePhoto: true, max: 1400 });
+      const data = c.toDataURL('image/jpeg', 0.86);
+      const maxH = 220;
+      let w = CW, h = w * c.height / c.width; if (h > maxH) { h = maxH; w = h * c.width / c.height; }
+      doc.addImage(data, 'JPEG', M + (CW - w) / 2, y, w, h); y += h + 4;
+      if (sh.quelle && !istQuellenhinweis(sh.quelle)) txt(sh.quelle, 8.5, 'italic', GREY);
+      else if (!sh.nord) txt('Freie Skizze, leeres Blatt.', 8.5, 'italic', GREY);
+      if (sh.nord) txt('Norden ist oben.', 8.5, 'italic', GREY);
+      if (!drawn.skipFaces) for (const cyc of findCycles(drawn)) {
+        const ev = evaluateCycle(drawn, cyc.nodes);
+        ev.steps.forEach((line) => txt(line, 10));
+      }
+    }
+  }
+
+  if (opts.includeSketches !== false && sketches.length) {
+    const amById = new Map(aufmass.map(r => [r.id, r]));
+    for (const sk of sketches) {
+      progress(`Skizze ${sk.title || ''}`);
+      newPage(); h1(`Skizze${sk.title ? ': ' + sk.title : ''}`);
+      if (sk.sourceImage) {
+        const img = await loadImg(sk.sourceImage);
+        try {
+          const c = renderSketch(img, sk, amById, 1600);
+          const data = c.toDataURL('image/jpeg', 0.86);
+          const maxH = 120;
+          let w = CW, h = w * c.height / c.width; if (h > maxH) { h = maxH; w = h * c.width / c.height; }
+          doc.addImage(data, 'JPEG', M + (CW - w) / 2, y, w, h); y += h + 4;
+        } finally { URL.revokeObjectURL(img._url); }
+      }
+      txt(scaleWarning(sk), 8.5, 'italic', GREY);
+      for (const face of sk.faces || []) {
+        const calc = computeFace(sk, face, amById);
+        const pos = aufmass.find(r => r.id === face.aufmassId)?.pos || '';
+        const name = `${face.isDeduction ? 'Abzug' : 'Dachfläche'} ${face.label}`;
+        formatCalcText({ pos, name, calc }).split('\n').forEach(line => txt(line, 10));
+        y += 1.5;
+      }
+    }
+  }
+
+  /* Notizen */
+  const loseNotizen = opts.includePhotos ? notes.filter((n) => !(n.photoId && photoNo.has(n.photoId))) : notes;
+  if (opts.includeNotes && loseNotizen.length) {
+    newPage(); h1('Notizen');
+    [...loseNotizen].sort((a, b) => a.created - b.created).forEach(n => {
+      need(14);
+      const ref = !opts.includePhotos && n.photoId && photoNo.has(n.photoId) ? `  ·  zu Foto Nr. ${photoNo.get(n.photoId)}` : '';
+      txt(noteStamp(n.created, n.updated) + ref, 9.5, 'bold', GREY); txt(n.text, 10.5); y += 2.5;
+      doc.setDrawColor(225, 228, 232); doc.setLineWidth(0.2); doc.line(M, y - 2, M + CW, y - 2);
+    });
+  }
+
   /* Fotos: 2 pro Seite */
   if (opts.includePhotos && photos.length) {
     newPage(); h1('Fotodokumentation');
@@ -152,18 +211,6 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
     }
   }
 
-  /* Notizen */
-  const loseNotizen = opts.includePhotos ? notes.filter((n) => !(n.photoId && photoNo.has(n.photoId))) : notes;
-  if (opts.includeNotes && loseNotizen.length) {
-    newPage(); h1('Notizen');
-    [...loseNotizen].sort((a, b) => a.created - b.created).forEach(n => {
-      need(14);
-      const ref = !opts.includePhotos && n.photoId && photoNo.has(n.photoId) ? `  ·  zu Foto Nr. ${photoNo.get(n.photoId)}` : '';
-      txt(noteStamp(n.created, n.updated) + ref, 9.5, 'bold', GREY); txt(n.text, 10.5); y += 2.5;
-      doc.setDrawColor(225, 228, 232); doc.setLineWidth(0.2); doc.line(M, y - 2, M + CW, y - 2);
-    });
-  }
-
   /* Aufmaß-Tabelle */
   if (opts.includeAufmass && aufmass.length) {
     newPage(); h1('Aufmaß');
@@ -194,52 +241,6 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
       doc.text('Zusammenfassung nach Bauteil', M + 2, y + 5.4);
       y += 11;
       sums.forEach((s) => txt(s.text, 10.5));
-    }
-  }
-
-  if (opts.includeSheets !== false && sheets.length) {
-    for (const sh of sheets) {
-      progress(sh.title || 'Freie Skizze');
-      newPage(); h1(sh.title || 'Freie Skizze');
-      const drawn = sh.doc || importLegacyStrokes(sh.strokes || []);
-      const c = renderDoc(blankCanvas(sh.width || 1000, sh.height || 1400), drawn, { hidePhoto: true, max: 1400 });
-      const data = c.toDataURL('image/jpeg', 0.86);
-      const maxH = 220;
-      let w = CW, h = w * c.height / c.width; if (h > maxH) { h = maxH; w = h * c.width / c.height; }
-      doc.addImage(data, 'JPEG', M + (CW - w) / 2, y, w, h); y += h + 4;
-      if (sh.quelle && !istQuellenhinweis(sh.quelle)) txt(sh.quelle, 8.5, 'italic', GREY);
-      else if (!sh.nord) txt('Freie Skizze, leeres Blatt.', 8.5, 'italic', GREY);
-      if (sh.nord) txt('Norden ist oben.', 8.5, 'italic', GREY);
-      if (!drawn.skipFaces) for (const cyc of findCycles(drawn)) {
-        const ev = evaluateCycle(drawn, cyc.nodes);
-        ev.steps.forEach((line) => txt(line, 10));
-      }
-    }
-  }
-
-  if (opts.includeSketches !== false && sketches.length) {
-    const amById = new Map(aufmass.map(r => [r.id, r]));
-    for (const sk of sketches) {
-      progress(`Skizze ${sk.title || ''}`);
-      newPage(); h1(`Skizze${sk.title ? ': ' + sk.title : ''}`);
-      if (sk.sourceImage) {
-        const img = await loadImg(sk.sourceImage);
-        try {
-          const c = renderSketch(img, sk, amById, 1600);
-          const data = c.toDataURL('image/jpeg', 0.86);
-          const maxH = 120;
-          let w = CW, h = w * c.height / c.width; if (h > maxH) { h = maxH; w = h * c.width / c.height; }
-          doc.addImage(data, 'JPEG', M + (CW - w) / 2, y, w, h); y += h + 4;
-        } finally { URL.revokeObjectURL(img._url); }
-      }
-      txt(scaleWarning(sk), 8.5, 'italic', GREY);
-      for (const face of sk.faces || []) {
-        const calc = computeFace(sk, face, amById);
-        const pos = aufmass.find(r => r.id === face.aufmassId)?.pos || '';
-        const name = `${face.isDeduction ? 'Abzug' : 'Dachfläche'} ${face.label}`;
-        formatCalcText({ pos, name, calc }).split('\n').forEach(line => txt(line, 10));
-        y += 1.5;
-      }
     }
   }
 
