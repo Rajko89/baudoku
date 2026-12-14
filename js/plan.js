@@ -102,32 +102,42 @@ export function layoutMeasureLabels(items) {
     let ang = Math.atan2(dy, dx);
     if (ang > Math.PI / 2 || ang < -Math.PI / 2) ang += Math.PI;
     const nx = -dy / len, ny = dx / len;
-    const short = (it.textWidth || 0) > len * 0.9;
+    const entlang = !!it.entlang;
+    const short = entlang ? false : (it.textWidth || 0) > len * 0.9;
     const font = it.font || 14;
     const textAng = short ? 0 : ang;
     let side = index % 2 === 0 ? 1 : -1;
     let locked = false;
-    if (isFinite(it.outX) && isFinite(it.outY) && (it.outX || it.outY)) {
-      const dot = it.outX * nx + it.outY * ny;
+    let ox = it.outX, oy = it.outY;
+    if (it.innen && isFinite(ox) && isFinite(oy)) { ox = -ox; oy = -oy; }
+    if (isFinite(ox) && isFinite(oy) && (ox || oy)) {
+      const dot = ox * nx + oy * ny;
       if (Math.abs(dot) > 1e-6) { side = dot > 0 ? 1 : -1; locked = true; }
     }
     return {
-      ...it, len, nx, ny, ang: textAng, short, font, side, locked,
+      ...it, len, nx, ny, ang: textAng, short, font, side, locked, entlang,
       mx: (it.x1 + it.x2) / 2, my: (it.y1 + it.y2) / 2,
-      dist: short ? Math.max(font + 14, 22) : font * 0.85 + 8,
+      dist: entlang ? Math.max(font * 0.5 + 4, 10) : it.knapp ? Math.max(font * 0.28 + 4, 8) : (short ? Math.max(font + 14, 22) : font * 0.85 + 8),
     };
   });
   for (const p of placed) {
-    if (!p.locked) continue;
+    if (!p.locked || p.entlang || p.knapp) continue;
     const dirx = Math.cos(p.ang), diry = Math.sin(p.ang);
     const qx = -diry, qy = dirx;
     const hw = (p.textWidth || p.font) / 2, hh = p.font / 2;
     const reach = Math.abs(p.nx * dirx + p.ny * diry) * hw + Math.abs(p.nx * qx + p.ny * qy) * hh;
     p.dist = Math.max(p.dist, reach + Math.max(14, p.font * 0.8));
   }
+  for (const p of placed) {
+    p.bias = 0;
+    if (!isFinite(p.nachX) || !isFinite(p.nachY)) continue;
+    const tx = Math.cos(p.ang), ty = Math.sin(p.ang);
+    const sign = (p.nachX - p.mx) * tx + (p.nachY - p.my) * ty >= 0 ? 1 : -1;
+    p.bias = sign * Math.min(p.len * 0.3, 36);
+  }
   const boxOf = (p) => polyOf({
-    cx: p.mx + p.nx * p.side * p.dist,
-    cy: p.my + p.ny * p.side * p.dist,
+    cx: p.mx + p.nx * p.side * p.dist + Math.cos(p.ang) * (p.bias || 0),
+    cy: p.my + p.ny * p.side * p.dist + Math.sin(p.ang) * (p.bias || 0),
     w: (p.textWidth || p.font) + 8,
     h: p.font + 8,
     ang: p.ang,
@@ -139,6 +149,7 @@ export function layoutMeasureLabels(items) {
         if (!polysOverlap(boxOf(placed[i]), boxOf(placed[j]))) continue;
         hit = true;
         const mover = placed[i].len <= placed[j].len ? placed[i] : placed[j];
+        if (mover.vorlage) { mover.dist = Math.min(mover.dist + 3, mover.font * (mover.entlang ? 1.15 : 1.35)); continue; }
         mover.dist += 10;
         if (mover.locked) { if (mover.dist > 96) mover.dist = 96; }
         else if (mover.dist > 72) { mover.side *= -1; mover.dist = Math.max(mover.font + 14, 22); }
@@ -148,14 +159,172 @@ export function layoutMeasureLabels(items) {
   }
   return placed.map((p) => ({
     id: p.id,
-    x: p.mx + p.nx * p.side * p.dist,
-    y: p.my + p.ny * p.side * p.dist,
+    x: p.mx + p.nx * p.side * p.dist + Math.cos(p.ang) * (p.bias || 0),
+    y: p.my + p.ny * p.side * p.dist + Math.sin(p.ang) * (p.bias || 0),
     ang: p.ang,
     text: p.text,
     font: p.font,
+    textWidth: p.textWidth,
     color: p.color,
-    leader: p.short || p.dist > p.font * 1.6 ? { x: p.mx, y: p.my } : null,
+    entlang: p.entlang,
+    innen: !!p.innen,
+    len: p.len,
+    mx: p.mx,
+    my: p.my,
+    x1: p.x1,
+    y1: p.y1,
+    x2: p.x2,
+    y2: p.y2,
+    kurz: p.kurz || '',
+    kurzWidth: p.kurzWidth || 0,
+    leader: p.short || (!p.entlang && p.dist > p.font * 1.6) ? { x: p.mx, y: p.my } : null,
   }));
+}
+
+function punktInPoly(poly, x, y) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const yi = poly[i][1], yj = poly[j][1], xi = poly[i][0], xj = poly[j][0];
+    if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / ((yj - yi) || 1e-12) + xi)) c = !c;
+  }
+  return c;
+}
+function kantenSchneiden(a, b, c, d) {
+  const rx = b[0] - a[0], ry = b[1] - a[1], sx = d[0] - c[0], sy = d[1] - c[1];
+  const den = rx * sy - ry * sx;
+  if (Math.abs(den) < 1e-9) return false;
+  const t = ((c[0] - a[0]) * sy - (c[1] - a[1]) * sx) / den;
+  const u = ((c[0] - a[0]) * ry - (c[1] - a[1]) * rx) / den;
+  return t >= -0.02 && t <= 1.02 && u >= -0.02 && u <= 1.02;
+}
+function linieTrifft(poly, ln, eigene) {
+  const eigen = (x, y) => eigene && (Math.hypot(x - eigene.x1, y - eigene.y1) < 16 || Math.hypot(x - eigene.x2, y - eigene.y2) < 16);
+  for (const t of [0.42, 0.5, 0.58]) {
+    const x = ln.x1 + (ln.x2 - ln.x1) * t, y = ln.y1 + (ln.y2 - ln.y1) * t;
+    if (!eigen(x, y) && punktInPoly(poly, x, y)) return true;
+  }
+  return false;
+}
+function eindringtiefe(a, b) {
+  const axes = [];
+  const add = (poly) => {
+    for (let i = 0; i < poly.length; i++) {
+      const n = poly[(i + 1) % poly.length];
+      const dx = n[0] - poly[i][0], dy = n[1] - poly[i][1];
+      const len = Math.hypot(dx, dy) || 1;
+      axes.push([-dy / len, dx / len]);
+    }
+  };
+  add(a); add(b);
+  let min = Infinity;
+  for (const [ax, ay] of axes) {
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    for (const [px, py] of a) { const p = px * ax + py * ay; if (p < a0) a0 = p; if (p > a1) a1 = p; }
+    for (const [px, py] of b) { const p = px * ax + py * ay; if (p < b0) b0 = p; if (p > b1) b1 = p; }
+    const overlap = Math.min(a1, b1) - Math.max(a0, b0);
+    if (overlap <= 0) return 0;
+    min = Math.min(min, overlap);
+  }
+  return min;
+}
+function deckt(a, b) { return eindringtiefe(a, b) > 8; }
+function textPoly(p) {
+  const tx = Math.cos(p.ang), ty = Math.sin(p.ang);
+  return polyOf({
+    cx: p.x + tx * (p.slide || 0),
+    cy: p.y + ty * (p.slide || 0),
+    w: p.textWidth || p.font || 14,
+    h: p.font || 14,
+    ang: p.ang,
+  });
+}
+function flaechenPoly(f) {
+  return polyOf({ cx: f.x, cy: f.y, w: f.w, h: f.h, ang: 0 });
+}
+
+/** Schiebt Vorlagenbeschriftung entlang der Kante, bis sie keine andere Beschriftung und keine Linie trifft. */
+export function loeseBeschriftung(labels, flaechen = [], linien = []) {
+  const labs = (labels || []).map((l) => ({ ...l, slide: 0 }));
+  const faces = (flaechen || []).map((f) => ({ ...f }));
+  const trifft = (p) => {
+    const poly = textPoly(p);
+    let n = 0;
+    for (const o of labs) if (o !== p && deckt(poly, textPoly(o))) n += 1;
+    for (const f of faces) if (deckt(poly, flaechenPoly(f))) n += 1;
+    for (const ln of linien) if (ln.id !== p.id && linieTrifft(poly, ln, p)) n += 1;
+    return n;
+  };
+  const schiebe = () => {
+  for (let pass = 0; pass < 24; pass++) {
+    let moved = false;
+    for (const p of labs) {
+      const before = trifft(p);
+      if (!before) continue;
+      const half = (p.len || 40) * 0.42;
+      let best = p.slide, bestN = before;
+      for (const d of [6, -6, 12, -12, 20, -20, 28, -28]) {
+        const versuch = p.slide + d;
+        if (Math.abs(versuch) > half) continue;
+        p.slide = versuch;
+        const n = trifft(p);
+        if (n < bestN) { bestN = n; best = versuch; }
+      }
+      p.slide = best;
+      if (bestN < before) moved = true;
+    }
+    const imFeld = (f) => !f.poly || [[f.x - f.w / 2, f.y - f.h / 2], [f.x + f.w / 2, f.y - f.h / 2], [f.x + f.w / 2, f.y + f.h / 2], [f.x - f.w / 2, f.y + f.h / 2]].every(([x, y]) => punktInPoly(f.poly, x, y));
+    for (const f of faces) {
+      const trifftLabel = () => labs.some((p) => polysOverlap(flaechenPoly(f), textPoly(p)));
+      if (!trifftLabel()) continue;
+      const start = { x: f.x, y: f.y };
+      let best = null;
+      for (const [dx, dy] of [[0, -8], [0, 8], [-8, 0], [8, 0], [0, -16], [0, 16], [-16, 0], [16, 0], [0, -24], [0, 24]]) {
+        f.x = start.x + dx; f.y = start.y + dy;
+        if (!imFeld(f)) continue;
+        if (!trifftLabel()) { best = { x: f.x, y: f.y }; break; }
+      }
+      f.x = best ? best.x : start.x;
+      f.y = best ? best.y : start.y;
+      if (best) moved = true;
+    }
+    if (!moved) break;
+  }
+  };
+  schiebe();
+  let gekuerzt = false;
+  for (const p of labs) {
+    if (p.kurz && p.text !== p.kurz && trifft(p)) {
+      p.text = p.kurz;
+      p.textWidth = p.kurzWidth || p.textWidth;
+      p.slide = 0;
+      gekuerzt = true;
+    }
+  }
+  if (gekuerzt) schiebe();
+  const restIds = labs.filter((p) => trifft(p)).map((p) => p.id);
+  const rest = [];
+  const paare = [];
+  for (const p of labs) if (restIds.includes(p.id)) {
+    rest.push(p.text);
+    const poly = textPoly(p);
+    for (const o of labs) if (o !== p && deckt(poly, textPoly(o))) paare.push(p.text + ' × ' + o.text);
+    for (const f of faces) if (deckt(poly, flaechenPoly(f))) paare.push(p.text + ' × ' + (f.text || 'Fläche'));
+    for (const ln of linien) if (ln.id !== p.id && linieTrifft(poly, ln, p)) paare.push(p.text + ' × Linie ' + (ln.name || '') + ' ' + Math.round(ln.x1) + ',' + Math.round(ln.y1) + '-' + Math.round(ln.x2) + ',' + Math.round(ln.y2));
+  }
+  for (let i = 0; i < faces.length; i++) {
+    for (let j = i + 1; j < faces.length; j++) if (deckt(flaechenPoly(faces[i]), flaechenPoly(faces[j]))) rest.push(faces[i].text || 'Fläche');
+    for (const p of labs) if (deckt(flaechenPoly(faces[i]), textPoly(p))) rest.push(faces[i].text || 'Fläche');
+  }
+  return {
+    labels: labs.map((p) => ({
+      ...p,
+      x: p.x + Math.cos(p.ang) * (p.slide || 0),
+      y: p.y + Math.sin(p.ang) * (p.slide || 0),
+    })),
+    flaechen: faces,
+    rest,
+    paare,
+  };
 }
 
 function splitEdge(doc, edgeId, x, y) {
@@ -968,9 +1137,65 @@ function trapezoidEval(doc, ids, edges) {
   return { ok: true, missing: [], contradictions: [], area, steps, parts: [{ label: 'F1', formula: 'A = (a + c) / 2 x h', result: area }] };
 }
 
+function regelZu(doc, edges) {
+  const key = edges.map((e) => e.id).sort().join('|');
+  return (doc.regeln || []).find((r) => (r.kanten || []).slice().sort().join('|') === key) || null;
+}
+function regelEval(doc, edges, regel) {
+  const schritte = (titel, zeilen, area, formel) => ({
+    ok: true, missing: [], contradictions: [], area,
+    steps: [titel, ...zeilen.slice(0, -1), `Formel: ${formel}`, zeilen.at(-1)],
+    parts: [{ label: 'F1', formula: formel, result: area }],
+  });
+  if (regel.art === 'dreieck') {
+    const basis = edges.find((e) => e.id === regel.basis);
+    const b = edgeMeters(basis);
+    if (b == null || !(regel.hoehe > 0)) return fail([basis ? `Strecke ${basis.label} fehlt` : 'Basis fehlt']);
+    const area = b * regel.hoehe / 2;
+    return schritte('Grundfläche, Dreieck', [
+      `${basis.label} = ${fmtNum(b)} m, Basis`,
+      `Höhe = ${fmtNum(regel.hoehe)} m`,
+      `Rechnung: ${fmtNum(b)} m x ${fmtNum(regel.hoehe)} m / 2 = ${fmtNum(area)} m²`,
+    ], area, 'A = a x h / 2');
+  }
+  if (regel.art === 'trapez') {
+    const [id1, id2] = regel.basis || [];
+    const e1 = edges.find((e) => e.id === id1), e2 = edges.find((e) => e.id === id2);
+    const b1 = edgeMeters(e1), b2 = edgeMeters(e2);
+    if (b1 == null || b2 == null || !(regel.hoehe > 0)) return fail(['Die parallelen Seiten oder die Höhe fehlen.']);
+    const area = (b1 + b2) / 2 * regel.hoehe;
+    return schritte('Grundfläche, Trapez', [
+      `${e1.label} = ${fmtNum(b1)} m`,
+      `${e2.label} = ${fmtNum(b2)} m`,
+      `Höhe = ${fmtNum(regel.hoehe)} m`,
+      `Rechnung: (${fmtNum(b1)} m + ${fmtNum(b2)} m) / 2 x ${fmtNum(regel.hoehe)} m = ${fmtNum(area)} m²`,
+    ], area, 'A = (a + c) / 2 x h');
+  }
+  if (regel.art === 'rechteck' || regel.art === 'abzug') {
+    const breite = edges.find((e) => e.id === regel.breite);
+    const b = edgeMeters(breite);
+    if (b == null || !(regel.hoehe > 0)) return fail([breite ? `Strecke ${breite.label} fehlt` : 'Breite fehlt']);
+    const roh = b * regel.hoehe;
+    const area = roh - (regel.abzug || 0);
+    if (!(area > 0)) return fail(['Die Fläche wird nicht positiv.']);
+    const zeilen = [
+      `${breite.label} = ${fmtNum(b)} m`,
+      `Höhe = ${fmtNum(regel.hoehe)} m`,
+    ];
+    if (regel.abzug) zeilen.push(`Abzug der Walmzwickel = ${fmtNum(regel.abzug)} m²`);
+    zeilen.push(regel.abzug
+      ? `Rechnung: ${fmtNum(b)} m x ${fmtNum(regel.hoehe)} m - ${fmtNum(regel.abzug)} m² = ${fmtNum(area)} m²`
+      : `Rechnung: ${fmtNum(b)} m x ${fmtNum(regel.hoehe)} m = ${fmtNum(area)} m²`);
+    return schritte(regel.abzug ? 'Grundfläche' : 'Grundfläche, Rechteck', zeilen, area, regel.abzug ? 'A = a x h - Zwickel' : 'A = a x h');
+  }
+  return fail(['Diese Flächenregel ist unbekannt.']);
+}
+
 export function evaluateCycle(doc, ids) {
   const edges = cycleEdges(doc, ids);
   if (!edges) return fail(['Die Fläche ist nicht geschlossen.']);
+  const regel = regelZu(doc, edges);
+  if (regel) return regelEval(doc, edges, regel);
   if (ids.length === 3) return triangleEval(doc, ids, edges);
   if (ids.length === 4) {
     const rights = ids.filter((id, i) => hasRight(doc, id, edges[(i + 3) % 4].id, edges[i].id)).length;

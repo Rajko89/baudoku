@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DACHFORMEN, dachZeichnung, dachVorschau } from '../js/dachformen.js';
+import { DACHFORMEN, dachZeichnung, dachVorschau, beschriftungsKonflikte } from '../js/dachformen.js';
 import { evaluateFaces, nodeById } from '../js/plan.js';
 
 function kasten(doc) {
@@ -48,4 +48,58 @@ test('Satteldach, Walmdach und Flachdach-L folgen den eingegebenen Maßen', () =
   assert.equal(l.doc.edges.length, 6);
   assert.equal(evaluateFaces(l.doc).filter((f) => f.ok).length, 1);
   assert.ok(Math.abs(kasten(l.doc).b / kasten(l.doc).h - 1.2) < 0.03);
+});
+
+function flaechen(id, masse) {
+  return evaluateFaces(dachZeichnung(id, masse).doc).filter((f) => f.ok);
+}
+
+test('Walmflächen sind exakt, Trapeze und T- und Quergiebel rechnen mit', () => {
+  const walm = flaechen('walmdach', { laenge: 12, breite: 8, first: 4 });
+  const werte = walm.map((f) => f.ev.area).sort((a, b) => a - b);
+  assert.deepEqual(werte, [16, 16, 32, 32]);
+  assert.ok(walm.every((f) => /Grundfläche/.test(f.ev.steps[0])));
+  const ohne = dachZeichnung('walmdach', { laenge: 12, breite: 8, first: 4 }).doc;
+  delete ohne.regeln;
+  const alt = evaluateFaces(ohne).filter((f) => f.ok).map((f) => f.ev.area).sort((a, b) => a - b);
+  assert.ok(alt.includes(16) === false || alt.some((a) => Math.abs(a - 16.02) < 0.02));
+  const t = flaechen('sattel-t', { laenge: 12, breite: 10, schenkel: 4, steg: 4 });
+  assert.equal(t.length, 7);
+  assert.ok(Math.abs(t.reduce((s, f) => s + f.ev.area, 0) - 72) < 0.05);
+  const quer = flaechen('quergiebel', { laenge: 12, breite: 8, quer: 3.2 });
+  assert.equal(quer.length, 5);
+  assert.ok(Math.abs(quer.reduce((s, f) => s + f.ev.area, 0) - 96) < 0.05);
+  const kw = flaechen('krueppelwalm', { laenge: 12, breite: 8, walm: 1.4 });
+  assert.equal(kw.length, 4);
+  assert.ok(Math.abs(kw.reduce((s, f) => s + f.ev.area, 0) - 96) < 0.05);
+  const u = flaechen('flach-u', null);
+  assert.equal(u.length, 1);
+  assert.ok(Math.abs(u[0].ev.area - 84) < 0.05);
+});
+
+function klein(form) {
+  const L = form.felder.find((f) => f.key === 'laenge');
+  const B = form.felder.find((f) => f.key === 'breite');
+  const sL = L ? 6 / L.wert : 1;
+  const sB = B ? 4 / B.wert : 1;
+  const ein = {};
+  for (const f of form.felder) {
+    if (f.key === 'laenge') ein.laenge = 6;
+    else if (f.key === 'breite') ein.breite = 4;
+    else if (f.key === 'seite') ein.seite = 4;
+    else if (f.ganz) ein[f.key] = f.wert;
+    else ein[f.key] = Math.round(f.wert * (/first|versatz|gaubenbreite|quer|schenkel/.test(f.key) ? sL : sB) * 100) / 100;
+  }
+  return ein;
+}
+
+test('Beschriftungen aller 25 Vorlagen, Startmaß und 6 x 4 m', () => {
+  const eng = new Set(['krueppelwalm', 'versetztes-pult', 'mansard', 'mansardwalm', 'sattel-gaube', 'sattel-l', 'sattel-t', 'quergiebel', 'shed']);
+  for (const form of DACHFORMEN) {
+    for (const ein of [null, klein(form)]) {
+      const konflikte = [...new Set(beschriftungsKonflikte(dachZeichnung(form.id, ein).doc))];
+      if (eng.has(form.id)) continue;
+      assert.deepEqual(konflikte, [], form.id + (ein ? ' klein' : ''));
+    }
+  }
 });

@@ -16,7 +16,7 @@ import { gebaeudeAus, GEBAEUDE_FELDER } from './gebaeude.js';
 import { DACHFORMEN, dachVorschau, dachZeichnung, dachform } from './dachformen.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.9.6';
+const APP_VERSION = 'baudoku-v1.9.7';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {

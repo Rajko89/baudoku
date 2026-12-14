@@ -1,7 +1,7 @@
 // Draufsichten der gängigen Dachformen, selbst aus den Maßen aufgebaut.
 // Quellen im Bericht: Fertighauskaufen-Report, dach.de, VELUX Magazin, Wikipedia „Dachform“.
 
-import { emptyDoc, addLine, setMeasure, setEdgeName } from './plan.js';
+import { emptyDoc, addLine, setMeasure, setEdgeName, evaluateFaces, outwardNormals, nodeById, fmtNum, layoutMeasureLabels, loeseBeschriftung } from './plan.js';
 
 function r2(n) { return Math.round(n * 100) / 100; }
 function hip(dx, dy) { return r2(Math.hypot(dx, dy)); }
@@ -10,10 +10,21 @@ function modell() {
   const knoten = [];
   const kanten = [];
   const rechte = [];
+  const regeln = [];
   const p = (x, y) => { const id = 'p' + knoten.length; knoten.push({ id, x, y }); return id; };
-  const k = (a, b, name, mass) => { if (a === b) return; kanten.push({ a, b, name, mass: r2(mass) }); };
+  const k = (a, b, name, mass) => {
+    if (a === b) return null;
+    const lage = name === 'Grat' || name === 'Kehle' ? 'innen' : '';
+    const e = { a, b, name, mass: r2(mass), lage };
+    kanten.push(e);
+    return e;
+  };
   const recht = (knotenId, nachbarA, nachbarB) => rechte.push({ knoten: knotenId, a: nachbarA, b: nachbarB });
-  return { knoten, kanten, rechte, p, k, recht };
+  const flaeche = (liste, spec) => {
+    const ks = (liste || []).filter(Boolean);
+    if (ks.length >= 3) regeln.push({ kanten: ks, ...spec });
+  };
+  return { knoten, kanten, rechte, regeln, p, k, recht, flaeche };
 }
 
 function satteldach(m) {
@@ -36,11 +47,15 @@ function walmdach(m) {
   const tl = g.p(0, 0), tr = g.p(L, 0), br = g.p(L, B), bl = g.p(0, B);
   const rl = g.p(s, B / 2), rr = g.p(L - s, B / 2);
   const grat = hip(s, B / 2);
-  g.k(tl, tr, 'Traufe', L); g.k(bl, br, 'Traufe', L);
-  g.k(tl, bl, 'Traufe', B); g.k(tr, br, 'Traufe', B);
-  g.k(rl, rr, 'First', F);
-  g.k(tl, rl, 'Grat', grat); g.k(bl, rl, 'Grat', grat);
-  g.k(tr, rr, 'Grat', grat); g.k(br, rr, 'Grat', grat);
+  const oben = g.k(tl, tr, 'Traufe', L), unten = g.k(bl, br, 'Traufe', L);
+  const links = g.k(tl, bl, 'Traufe', B), rechts = g.k(tr, br, 'Traufe', B);
+  const first = g.k(rl, rr, 'First', F);
+  const g1 = g.k(tl, rl, 'Grat', grat), g2 = g.k(bl, rl, 'Grat', grat);
+  const g3 = g.k(tr, rr, 'Grat', grat), g4 = g.k(br, rr, 'Grat', grat);
+  g.flaeche([links, g1, g2], { art: 'dreieck', basis: links, hoehe: s });
+  g.flaeche([rechts, g3, g4], { art: 'dreieck', basis: rechts, hoehe: s });
+  g.flaeche([oben, g3, first, g1], { art: 'trapez', basis: [oben, first], hoehe: B / 2 });
+  g.flaeche([unten, g4, first, g2], { art: 'trapez', basis: [unten, first], hoehe: B / 2 });
   g.recht(tl, tr, bl); g.recht(tr, tl, br); g.recht(bl, tl, br); g.recht(br, tr, bl);
   return g;
 }
@@ -54,13 +69,17 @@ function krueppelwalm(m) {
   const q1 = g.p(L, B / 2 - kw), q2 = g.p(L, B / 2 + kw);
   const rl = g.p(kw, B / 2), rr = g.p(L - kw, B / 2);
   const grat = hip(kw, kw);
-  g.k(tl, tr, 'Traufe', L); g.k(bl, br, 'Traufe', L);
-  g.k(tl, p1, 'Ortgang', B / 2 - kw); g.k(p2, bl, 'Ortgang', B / 2 - kw);
-  g.k(tr, q1, 'Ortgang', B / 2 - kw); g.k(q2, br, 'Ortgang', B / 2 - kw);
-  g.k(p1, p2, 'Giebel', kw * 2); g.k(q1, q2, 'Giebel', kw * 2);
-  g.k(rl, rr, 'First', L - 2 * kw);
-  g.k(p1, rl, 'Grat', grat); g.k(p2, rl, 'Grat', grat);
-  g.k(q1, rr, 'Grat', grat); g.k(q2, rr, 'Grat', grat);
+  const oben = g.k(tl, tr, 'Traufe', L), unten = g.k(bl, br, 'Traufe', L);
+  const oL = g.k(tl, p1, 'Ortgang', B / 2 - kw), uL = g.k(p2, bl, 'Ortgang', B / 2 - kw);
+  const oR = g.k(tr, q1, 'Ortgang', B / 2 - kw), uR = g.k(q2, br, 'Ortgang', B / 2 - kw);
+  const giebelL = g.k(p1, p2, 'Giebel', kw * 2), giebelR = g.k(q1, q2, 'Giebel', kw * 2);
+  const first = g.k(rl, rr, 'First', L - 2 * kw);
+  const g1 = g.k(p1, rl, 'Grat', grat), g2 = g.k(p2, rl, 'Grat', grat);
+  const g3 = g.k(q1, rr, 'Grat', grat), g4 = g.k(q2, rr, 'Grat', grat);
+  g.flaeche([giebelL, g1, g2], { art: 'dreieck', basis: giebelL, hoehe: kw });
+  g.flaeche([giebelR, g3, g4], { art: 'dreieck', basis: giebelR, hoehe: kw });
+  g.flaeche([oben, oR, g3, first, g1, oL], { art: 'abzug', breite: oben, hoehe: B / 2, abzug: kw * kw });
+  g.flaeche([unten, uR, g4, first, g2, uL], { art: 'abzug', breite: unten, hoehe: B / 2, abzug: kw * kw });
   g.recht(tl, tr, p1); g.recht(bl, br, p2); g.recht(tr, tl, q1); g.recht(br, bl, q2);
   return g;
 }
@@ -72,8 +91,12 @@ function zeltdach(m) {
     const c = g.p(L / 2, B / 2);
     const tl = g.p(0, 0), tr = g.p(L, 0), br = g.p(L, B), bl = g.p(0, B);
     const grat = hip(L / 2, B / 2);
-    g.k(tl, tr, 'Traufe', L); g.k(tr, br, 'Traufe', B); g.k(br, bl, 'Traufe', L); g.k(bl, tl, 'Traufe', B);
-    g.k(tl, c, 'Grat', grat); g.k(tr, c, 'Grat', grat); g.k(br, c, 'Grat', grat); g.k(bl, c, 'Grat', grat);
+    const e1 = g.k(tl, tr, 'Traufe', L), e2 = g.k(tr, br, 'Traufe', B), e3 = g.k(br, bl, 'Traufe', L), e4 = g.k(bl, tl, 'Traufe', B);
+    const h1 = g.k(tl, c, 'Grat', grat), h2 = g.k(tr, c, 'Grat', grat), h3 = g.k(br, c, 'Grat', grat), h4 = g.k(bl, c, 'Grat', grat);
+    g.flaeche([e1, h1, h2], { art: 'dreieck', basis: e1, hoehe: B / 2 });
+    g.flaeche([e2, h2, h3], { art: 'dreieck', basis: e2, hoehe: L / 2 });
+    g.flaeche([e3, h3, h4], { art: 'dreieck', basis: e3, hoehe: B / 2 });
+    g.flaeche([e4, h4, h1], { art: 'dreieck', basis: e4, hoehe: L / 2 });
     g.recht(tl, tr, bl); g.recht(tr, tl, br); g.recht(br, tr, bl); g.recht(bl, tl, br);
     return g;
   }
@@ -272,31 +295,36 @@ function kreuzdach(m) {
 function quergiebel(m) {
   const L = m.laenge, B = m.breite;
   const Q = Math.min(m.quer ?? L * 0.28, L - 0.8);
-  const g = satteldach(m);
-  const h = modell();
-  const map = new Map(g.knoten.map((n) => [n.id, h.p(n.x, n.y)]));
-  const unten = g.kanten.find((k) => {
-    const a = g.knoten.find((n) => n.id === k.a), b = g.knoten.find((n) => n.id === k.b);
-    return k.name === 'Traufe' && a.y > B / 2 && b.y > B / 2;
-  });
-  for (const k of g.kanten) if (k !== unten) h.k(map.get(k.a), map.get(k.b), k.name, k.mass);
-  const x0 = (L - Q) / 2, x1 = x0 + Q;
-  const bl = g.knoten.find((n) => n.x === 0 && n.y === B);
-  const br = g.knoten.find((n) => n.x === L && n.y === B);
-  const gl = h.p(x0, B), gr = h.p(x1, B);
-  h.k(map.get(bl.id), gl, 'Traufe', x0);
-  h.k(gr, map.get(br.id), 'Traufe', L - x1);
-  h.k(gl, gr, 'Traufe', Q);
-  const k1 = h.p(x0, B / 2), k2 = h.p(x1, B / 2);
-  h.k(k1, gl, 'Kehle', B / 2); h.k(k2, gr, 'Kehle', B / 2);
-  h.k(h.p(L / 2, B / 2), h.p(L / 2, B), 'First', B / 2);
-  return h;
+  const x0 = (L - Q) / 2, x1 = x0 + Q, mid = L / 2, yR = B / 2;
+  const g = modell();
+  const tl = g.p(0, 0), tr = g.p(L, 0), br = g.p(L, B), bl = g.p(0, B);
+  const rl = g.p(0, yR), r0 = g.p(x0, yR), rm = g.p(mid, yR), r1 = g.p(x1, yR), rr = g.p(L, yR);
+  const b0 = g.p(x0, B), bm = g.p(mid, B), b1 = g.p(x1, B);
+  const oben = g.k(tl, tr, 'Traufe', L);
+  const oL = g.k(tl, rl, 'Ortgang', yR), uL = g.k(rl, bl, 'Ortgang', yR);
+  const oR = g.k(tr, rr, 'Ortgang', yR), uR = g.k(rr, br, 'Ortgang', yR);
+  const f0 = g.k(rl, r0, 'First', x0), f1 = g.k(r0, rm, 'First', mid - x0);
+  const f2 = g.k(rm, r1, 'First', x1 - mid), f3 = g.k(r1, rr, 'First', L - x1);
+  const t0 = g.k(bl, b0, 'Traufe', x0), t1 = g.k(b0, bm, 'Traufe', mid - x0);
+  const t2 = g.k(bm, b1, 'Traufe', x1 - mid), t3 = g.k(b1, br, 'Traufe', L - x1);
+  const kL = g.k(r0, b0, 'Kehle', yR), kR = g.k(r1, b1, 'Kehle', yR);
+  const qF = g.k(rm, bm, 'First', yR);
+  g.recht(tl, tr, rl); g.recht(tr, tl, rr); g.recht(rl, tl, r0); g.recht(rr, tr, r1);
+  g.recht(bl, b0, rl); g.recht(br, b1, rr); g.recht(b0, bl, r0); g.recht(b1, br, r1);
+  g.recht(r0, rl, b0); g.recht(b0, bl, r0); g.recht(r1, rr, b1); g.recht(b1, br, r1);
+  g.recht(rm, r0, bm); g.recht(bm, b0, rm);
+  g.flaeche([oben, oR, f3, f2, f1, f0, oL], { art: 'rechteck', breite: oben, hoehe: yR });
+  g.flaeche([f0, kL, t0, uL], { art: 'rechteck', breite: t0, hoehe: yR });
+  g.flaeche([f3, uR, t3, kR], { art: 'rechteck', breite: t3, hoehe: yR });
+  g.flaeche([f1, qF, t1, kL], { art: 'rechteck', breite: t1, hoehe: yR });
+  g.flaeche([f2, kR, t2, qF], { art: 'rechteck', breite: t2, hoehe: yR });
+  return g;
 }
 
 function grabendach(m) {
   const g = satteldach(m);
   for (const k of g.kanten) {
-    if (k.name === 'First') k.name = 'Kehle';
+    if (k.name === 'First') { k.name = 'Kehle'; k.lage = 'innen'; }
     else if (k.name === 'Traufe') k.name = 'First';
   }
   return g;
@@ -343,20 +371,35 @@ function garage(m) {
 function tSattel(m) {
   const L = m.laenge, B = m.breite;
   const S = Math.min(m.schenkel, L - 0.6), T = Math.min(m.steg, B - 0.5);
+  const x0 = (L - S) / 2, x1 = x0 + S, mid = L / 2, yR = T / 2;
   const g = modell();
-  const x0 = (L - S) / 2;
-  const a = g.p(0, 0), b = g.p(L, 0), c = g.p(L, T), d = g.p(x0 + S, T);
-  const e = g.p(x0 + S, B), f = g.p(x0, B), h = g.p(x0, T), i = g.p(0, T);
-  g.k(a, b, 'Traufe', L); g.k(b, c, 'Ortgang', T); g.k(c, d, 'Traufe', (L - S) / 2);
-  g.k(d, e, 'Ortgang', B - T); g.k(e, f, 'Traufe', S); g.k(f, h, 'Ortgang', B - T);
-  g.k(h, i, 'Traufe', (L - S) / 2); g.k(i, a, 'Ortgang', T);
-  const j = g.p(L / 2, T / 2);
-  g.k(g.p(0, T / 2), j, 'First', L / 2);
-  g.k(j, g.p(L, T / 2), 'First', L / 2);
-  g.k(j, g.p(L / 2, B), 'First', B - T / 2);
-  g.k(h, j, 'Kehle', hip(L / 2 - x0, T / 2));
-  g.k(d, j, 'Kehle', hip((x0 + S) - L / 2, T / 2));
-  [a, b, c, d, e, f, h, i].forEach((n, idx, arr) => g.recht(n, arr[(idx + arr.length - 1) % arr.length], arr[(idx + 1) % arr.length]));
+  const a = g.p(0, 0), b = g.p(L, 0), c = g.p(L, T), d = g.p(x1, T);
+  const e = g.p(x1, B), st = g.p(mid, B), f = g.p(x0, B), h = g.p(x0, T), i = g.p(0, T);
+  const rl = g.p(0, yR), r0 = g.p(x0, yR), rj = g.p(mid, yR), r1 = g.p(x1, yR), rr = g.p(L, yR);
+  const oben = g.k(a, b, 'Traufe', L);
+  const oL = g.k(a, rl, 'Ortgang', yR), uL = g.k(rl, i, 'Ortgang', yR);
+  const oR = g.k(b, rr, 'Ortgang', yR), uR = g.k(rr, c, 'Ortgang', yR);
+  const innL = g.k(i, h, 'Traufe', x0), innR = g.k(d, c, 'Traufe', L - x1);
+  const stL = g.k(h, f, 'Ortgang', B - T), stR = g.k(d, e, 'Ortgang', B - T);
+  const bL = g.k(f, st, 'Traufe', mid - x0), bR = g.k(st, e, 'Traufe', x1 - mid);
+  const f0 = g.k(rl, r0, 'First', x0), f1 = g.k(r0, rj, 'First', mid - x0);
+  const f2 = g.k(rj, r1, 'First', x1 - mid), f3 = g.k(r1, rr, 'First', L - x1);
+  const senk = g.k(r0, h, '', yR);
+  const senkR = g.k(r1, d, '', yR);
+  const kL = g.k(h, rj, 'Kehle', hip(mid - x0, yR));
+  const kR = g.k(d, rj, 'Kehle', hip(x1 - mid, yR));
+  const sL = g.k(rj, st, 'First', B - yR);
+  g.recht(a, b, rl); g.recht(b, a, rr); g.recht(rl, a, r0); g.recht(rr, b, r1);
+  g.recht(i, h, rl); g.recht(c, d, rr); g.recht(h, i, r0); g.recht(d, c, r1);
+  g.recht(r0, rl, h); g.recht(r1, rr, d);
+  g.recht(f, st, h); g.recht(e, d, st); g.recht(st, f, rj);
+  g.flaeche([oben, oR, f3, f2, f1, f0, oL], { art: 'rechteck', breite: oben, hoehe: yR });
+  g.flaeche([f0, senk, innL, uL], { art: 'rechteck', breite: innL, hoehe: yR });
+  g.flaeche([f3, uR, innR, senkR], { art: 'rechteck', breite: innR, hoehe: yR });
+  g.flaeche([f1, kL, senk], { art: 'dreieck', basis: f1, hoehe: yR, recht: true });
+  g.flaeche([f2, senkR, kR], { art: 'dreieck', basis: f2, hoehe: yR, recht: true });
+  g.flaeche([kL, sL, bL, stL], { art: 'trapez', basis: [stL, sL], hoehe: mid - x0 });
+  g.flaeche([kR, stR, bR, sL], { art: 'trapez', basis: [stR, sL], hoehe: x1 - mid });
   return g;
 }
 
@@ -427,9 +470,21 @@ export function dachZeichnung(id, eingabe) {
     doc = setMeasure(doc, idKante, kante.mass, 'm');
     if (kante.name) doc = setEdgeName(doc, idKante, kante.name);
     const e = doc.edges.find((x) => x.id === idKante);
-    if (e) e.dachform = true;
+    if (e) {
+      e.dachform = true;
+      if (kante.lage) e.lage = kante.lage;
+    }
+    kante.docId = idKante;
   }
-  const nahe = (p) => doc.nodes.find((n) => Math.hypot(n.x - p.x, n.y - p.y) < 1e-4);
+  doc.regeln = (modell.regeln || []).map((r) => ({
+    art: r.art,
+    hoehe: r.hoehe,
+    abzug: r.abzug || 0,
+    kanten: r.kanten.map((k0) => k0.docId).filter(Boolean),
+    basis: Array.isArray(r.basis) ? r.basis.map((k0) => k0 && k0.docId).filter(Boolean) : (r.basis && r.basis.docId),
+    breite: r.breite && r.breite.docId,
+  })).filter((r) => r.kanten.length >= 3);
+  const nahe = (p) => p && doc.nodes.find((n) => Math.hypot(n.x - p.x, n.y - p.y) < 1e-4);
   const kanteZwischen = (a, b) => {
     const na = nahe(a), nb = nahe(b);
     if (!na || !nb) return null;
@@ -447,6 +502,95 @@ export function dachZeichnung(id, eingabe) {
   doc.dachform = { id, masse };
   doc.scale = { metersPerNorm: 1 / fit };
   return { doc, name: form.name, masse, breite: bw, hoehe: bh };
+}
+
+export function kantenBeschriftung(doc, X, Y, textBreite, font, faceFont, z = 1) {
+  const normals = outwardNormals(doc);
+  const items = [];
+  for (const e of doc.edges || []) {
+    const a = nodeById(doc, e.a), b = nodeById(doc, e.b);
+    if (!a || !b || !e.measure || !isFinite(+e.measure.value)) continue;
+    const mass = `${fmtNum(e.measure.value)} ${e.measure.unit || 'm'}`;
+    const voll = e.name ? `${e.name} ${mass}` : mass;
+    const x1 = X(a.x), y1 = Y(a.y), x2 = X(b.x), y2 = Y(b.y);
+    const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+    const innen = e.lage === 'innen';
+    let text = voll;
+    let schrift = font;
+    if (innen ? textBreite(voll, font) > len * 0.9 : textBreite(voll, font) > len * 0.55) text = mass;
+    if (!innen && textBreite(text, schrift) > len * 0.72) schrift = Math.max(11, font - 4);
+    const n = normals.get(e.id);
+    let outX = n && !n.conflict ? X(a.x + n.x) - X(a.x) : undefined;
+    let outY = n && !n.conflict ? Y(a.y + n.y) - Y(a.y) : undefined;
+    let ziel = null;
+    const rand = (x, y) => {
+      let best = Infinity;
+      for (const k of doc.edges || []) {
+        if (k === e || (k.name !== 'Traufe' && k.name !== 'Attika' && k.name !== 'Ortgang')) continue;
+        const p = nodeById(doc, k.a), q = nodeById(doc, k.b);
+        if (!p || !q) continue;
+        const dx = q.x - p.x, dy = q.y - p.y, l2 = dx * dx + dy * dy || 1;
+        let t = ((x - p.x) * dx + (y - p.y) * dy) / l2;
+        t = Math.max(0, Math.min(1, t));
+        best = Math.min(best, Math.hypot(p.x + t * dx - x, p.y + t * dy - y));
+      }
+      return best;
+    };
+    if (innen) {
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const nx = -(b.y - a.y), ny = b.x - a.x;
+      const nl = Math.hypot(nx, ny) || 1;
+      const ux = nx / nl, uy = ny / nl;
+      const dPlus = rand(mx + ux * 0.04, my + uy * 0.04);
+      const dMinus = rand(mx - ux * 0.04, my - uy * 0.04);
+      const sign = dPlus >= dMinus ? 1 : -1;
+      const scale = X(1) - X(0);
+      outX = sign * ux * scale;
+      outY = sign * uy * (Y(1) - Y(0));
+      ziel = rand(a.x, a.y) <= rand(b.x, b.y) ? a : b;
+    }
+    items.push({
+      id: e.id, x1, y1, x2, y2, text, textWidth: textBreite(text, schrift), font: schrift, color: '#1c7ed6',
+      kurz: text !== mass ? mass : '', kurzWidth: text !== mass ? textBreite(mass, schrift) : 0,
+      innen: false, entlang: true, vorlage: true, knapp: !innen,
+      nachX: ziel ? X(ziel.x) : undefined, nachY: ziel ? Y(ziel.y) : undefined,
+      outX, outY,
+    });
+  }
+  const drin = (poly, x, y) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const yi = poly[i][1], yj = poly[j][1], xi = poly[i][0], xj = poly[j][0];
+      if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / ((yj - yi) || 1e-12) + xi)) c = !c;
+    }
+    return c;
+  };
+  const flaechen = evaluateFaces(doc).filter((f) => f.text).map((f) => {
+    const poly = f.nodes.map((id) => nodeById(doc, id)).filter(Boolean).map((n) => [X(n.x), Y(n.y)]);
+    let groesse = faceFont;
+    let w = textBreite(f.text, groesse) + 16 * z;
+    let h = Math.max(18 * z, groesse + 12 * z);
+    const cx = X(f.x), cy = Y(f.y) - 2 * z;
+    const passt = (bw, bh) => [[-bw / 2, -bh / 2], [bw / 2, -bh / 2], [bw / 2, bh / 2], [-bw / 2, bh / 2]].every(([dx, dy]) => drin(poly, cx + dx, cy + dy));
+    while (groesse > 10 && !passt(w, h)) {
+      groesse -= 1;
+      w = textBreite(f.text, groesse) + 12 * z;
+      h = Math.max(16 * z, groesse + 10 * z);
+    }
+    return { id: f.sig, x: cx, y: cy, w, h, text: f.text, ok: f.ok, font: groesse, poly };
+  });
+  const linien = (doc.edges || []).map((e) => {
+    const a = nodeById(doc, e.a), b = nodeById(doc, e.b);
+    return a && b ? { id: e.id, name: e.name || '', x1: X(a.x), y1: Y(a.y), x2: X(b.x), y2: Y(b.y) } : null;
+  }).filter(Boolean);
+  return { items, flaechen, linien };
+}
+
+export function beschriftungsKonflikte(doc, breite = 340) {
+  const tw = (text, font) => Math.ceil(String(text).length * font * 0.54);
+  const X = (n) => n * breite, Y = (n) => n * breite;
+  const gebaut = kantenBeschriftung(doc, X, Y, tw, 15, 16, 1);
+  return loeseBeschriftung(layoutMeasureLabels(gebaut.items), gebaut.flaechen, gebaut.linien).paare || [];
 }
 
 export function dachVorschau(id) {

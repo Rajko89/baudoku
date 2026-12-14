@@ -3,12 +3,12 @@ import * as db from './db.js';
 import { parseNum, canvasToBlob, uid, modal } from './util.js';
 import { istQuellenhinweis } from './kataster.js';
 import { emptyMeasure } from './geom.js';
-import { dachform, dachformAnpassen } from './dachformen.js';
+import { dachform, dachformAnpassen, kantenBeschriftung } from './dachformen.js';
 import {
   emptyDoc, addLine, addStroke, addText, editText, moveText, deleteText, setMeasure, setEdgeStyle, toggleRight, setParallel,
   snapTarget, importLegacyStrokes, importLegacySketch, legacyStrokes,
   nodeById, edgeById, fmtNum, evaluateFaces, faceEvalAt, angleSnap, rightAtJoin, moveNode, moveEdge, setFaceOffset, suggestMeters, splitEdgeAtMany, parseSplitInput,
-  constrainEndpoint, placeEndpoint, deleteEdge, deleteConnected, connectedEdgeIds, splitEdgeAt, moveSplitPoint, isSplitNode, setEdgeName, edgeTitle, namedMeasure, addShape, patchShape, deleteShape, deleteStroke, symbolBox, fitSymbols, arrowSpan, uprightAngle, snapAngle, arrowLabelPlace, snapSymbolPoint, layoutMeasureLabels, outwardNormals, pointInFace, findCycles, setCycleFixed, cycleIsFixed, cycleAt, nodeFixed,
+  constrainEndpoint, placeEndpoint, deleteEdge, deleteConnected, connectedEdgeIds, splitEdgeAt, moveSplitPoint, isSplitNode, setEdgeName, edgeTitle, namedMeasure, addShape, patchShape, deleteShape, deleteStroke, symbolBox, fitSymbols, arrowSpan, uprightAngle, snapAngle, arrowLabelPlace, snapSymbolPoint, layoutMeasureLabels, loeseBeschriftung, outwardNormals, pointInFace, findCycles, setCycleFixed, cycleIsFixed, cycleAt, nodeFixed,
   addDim, patchDim, deleteDim, setScaleFromDim, addMarker, patchMarker, deleteMarker,
 } from './plan.js';
 
@@ -470,7 +470,43 @@ function edgeLabelText(e, ann) {
   const text = [title, measure].filter(Boolean).join(' ');
   return text ? { text, color } : null;
 }
-function paintMeasureLabels(ctx, doc, X, Y, ann, fontPx) {
+const lageCache = new WeakMap();
+function vorlageLage(ctx, doc, X, Y, fontPx, faceFont, z) {
+  if (!(doc.regeln || []).length) return null;
+  const key = [fontPx, faceFont, z, X(0), Y(0), X(1), Y(1)].map((n) => Math.round(n * 10) / 10).join(':');
+  const prev = lageCache.get(doc);
+  if (prev && prev.key === key) return prev;
+  ctx.save();
+  ctx.font = `700 ${fontPx}px sans-serif`;
+  const gebaut = kantenBeschriftung(doc, X, Y, (text, groesse) => {
+    ctx.font = `700 ${groesse}px sans-serif`;
+    return ctx.measureText(text).width;
+  }, fontPx, faceFont, z);
+  ctx.restore();
+  const gelost = loeseBeschriftung(layoutMeasureLabels(gebaut.items), gebaut.flaechen, gebaut.linien);
+  const out = { key, ...gelost };
+  lageCache.set(doc, out);
+  return out;
+}
+function paintMeasureLabels(ctx, doc, X, Y, ann, fontPx, faceFont = fontPx, z = 1) {
+  const vorlage = vorlageLage(ctx, doc, X, Y, fontPx, faceFont, z);
+  if (vorlage) {
+    for (const lab of vorlage.labels) {
+      ctx.save();
+      ctx.translate(lab.x, lab.y);
+      ctx.rotate(lab.ang);
+      ctx.font = `700 ${lab.font}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = Math.max(3, fontPx / 4);
+      ctx.strokeStyle = '#fff';
+      ctx.strokeText(lab.text, 0, 0);
+      ctx.fillStyle = lab.color || MEASURE;
+      ctx.fillText(lab.text, 0, 0);
+      ctx.restore();
+    }
+    return;
+  }
   const items = [];
   const normals = outwardNormals(doc);
   ctx.save();
@@ -581,7 +617,7 @@ export function paintDoc(ctx, doc, w, h, selected) {
     ctx.stroke();
     ctx.setLineDash([]);
   }
-  paintMeasureLabels(ctx, doc, (nx) => nx * w, (ny) => ny * h, [], Math.max(13, w / 46));
+  paintMeasureLabels(ctx, doc, (nx) => nx * w, (ny) => ny * h, [], Math.max(13, w / 46), Math.max(15, w / 38), 1);
   for (const n of doc.nodes || []) {
     const right = (doc.rights || []).some((r) => r.node === n.id);
     ctx.beginPath(); ctx.arc(n.x * w, n.y * h, right ? 7 : 4, 0, 7);
@@ -622,7 +658,18 @@ export function paintDoc(ctx, doc, w, h, selected) {
     ctx.stroke();
     ctx.setLineDash([]);
   }
-  if (!doc.skipFaces) for (const f of evaluateFaces(doc)) {
+  const vorlageDoc = vorlageLage(ctx, doc, (nx) => nx * w, (ny) => ny * h, Math.max(13, w / 46), Math.max(15, w / 38), 1);
+  if (vorlageDoc) {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    for (const f of vorlageDoc.flaechen) {
+      ctx.font = `700 ${f.font || Math.max(15, w / 38)}px sans-serif`;
+      ctx.fillStyle = 'rgba(255,255,255,.94)';
+      ctx.fillRect(f.x - f.w / 2, f.y - f.h / 2, f.w, f.h);
+      ctx.fillStyle = f.ok ? '#0b7285' : '#c92a2a';
+      ctx.fillText(f.text, f.x, f.y + (f.font || 15) * 0.35);
+    }
+  } else if (!doc.skipFaces) for (const f of evaluateFaces(doc)) {
     if (!f.text) continue;
     ctx.font = `700 ${Math.max(15, w / 38)}px sans-serif`;
     ctx.textAlign = 'center';
@@ -1180,7 +1227,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       if (sel === e.id && tool === 'erase') { ctx2.strokeStyle = '#e03131'; ctx2.lineWidth = 6 * z; ctx2.setLineDash([]); ctx2.stroke(); }
       ctx2.setLineDash([]);
     }
-    paintMeasureLabels(ctx2, d, X, Y, ann, 15 * z);
+    paintMeasureLabels(ctx2, d, X, Y, ann, 15 * z, 16 * z, z);
     for (const n of d.nodes || []) {
       const right = (d.rights || []).some((r) => r.node === n.id);
       ctx2.beginPath(); ctx2.arc(X(n.x), Y(n.y), (right ? 8 : 5) * z, 0, 7);
@@ -1349,7 +1396,17 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       if (far) paintArrow(ctx2, X(active.x0), Y(active.y0), X(active.raw[0]), Y(active.raw[1]), { color: lineColor, dash: false, lw: 4 * z, z });
     }
     ctx2.textAlign = 'center';
-    if (!d.skipFaces) for (const f of evaluateFaces(d)) {
+    const vorlageEd = vorlageLage(ctx2, d, X, Y, 15 * z, 16 * z, z);
+    if (vorlageEd) {
+      ctx2.textBaseline = 'alphabetic';
+      for (const f of vorlageEd.flaechen) {
+        ctx2.font = `700 ${f.font || 16 * z}px sans-serif`;
+        ctx2.fillStyle = 'rgba(255,255,255,.94)';
+        ctx2.fillRect(f.x - f.w / 2, f.y - f.h / 2, f.w, f.h);
+        ctx2.fillStyle = f.ok ? '#0b7285' : '#c92a2a';
+        ctx2.fillText(f.text, f.x, f.y + (f.font || 16 * z) * 0.35);
+      }
+    } else if (!d.skipFaces) for (const f of evaluateFaces(d)) {
       if (!f.text) continue;
       ctx2.font = `700 ${16 * z}px sans-serif`;
       const tw = ctx2.measureText(f.text).width + 16 * z;
