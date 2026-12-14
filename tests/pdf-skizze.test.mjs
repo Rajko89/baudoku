@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { skizzeAusPdf } from '../js/pdf-skizze.js';
-import { findCycles, cycleAt, evaluateCycle, nodeById } from '../js/plan.js';
+import { findCycles, cycleAt, evaluateCycle, evaluateFaces, nodeById, namedMeasure, outwardNormals, layoutMeasureLabels } from '../js/plan.js';
 import { musterPdf, scanPdf } from './pdf-skizze-fixture.mjs';
 
 function bestand(res) {
@@ -39,6 +39,44 @@ test('Vektor-PDF wird zur Fläche mit First und Maßen', async () => {
   const flaechen = findCycles(res.doc).map((c) => evaluateCycle(res.doc, c.nodes)).filter((ev) => ev.ok);
   assert.equal(flaechen.length, 2);
   assert.ok(flaechen.every((ev) => Math.abs(ev.area - 328.86) < 0.01));
+  assert.equal(findCycles(res.doc).length, 2);
+});
+
+test('Import ohne Fehlermeldung, Komma und Beschriftung neben der Kante', async () => {
+  const res = await skizzeAusPdf(musterPdf());
+  const gezeigt = evaluateFaces(res.doc);
+  assert.equal(gezeigt.length, 2);
+  assert.ok(gezeigt.every((f) => f.ok && !/Maße fehlen|Widerspruch/.test(f.text) && f.text.includes('m²')), gezeigt.map((f) => f.text).join(' | '));
+  const texte = res.doc.edges.map((e) => namedMeasure(e)).filter(Boolean).sort();
+  assert.deepEqual(texte, ['First 52,20 m', 'Traufe 52,20 m', 'Traufe 52,20 m']);
+  const normals = outwardNormals(res.doc);
+  const items = res.doc.edges.map((e) => {
+    const a = nodeById(res.doc, e.a), b = nodeById(res.doc, e.b);
+    const text = namedMeasure(e) || `${e.label} 6,30 m`;
+    const n = normals.get(e.id);
+    return {
+      x1: a.x * 1000, y1: a.y * 1000, x2: b.x * 1000, y2: b.y * 1000,
+      text, textWidth: text.length * 11, font: 18,
+      outX: n && !n.conflict ? n.x * 1000 : undefined,
+      outY: n && !n.conflict ? n.y * 1000 : undefined,
+    };
+  });
+  const gelegt = layoutMeasureLabels(items);
+  for (const lab of gelegt) {
+    const ziel = items.reduce((best, it) => {
+      const d = Math.hypot(lab.x - (it.x1 + it.x2) / 2, lab.y - (it.y1 + it.y2) / 2);
+      return !best || d < best.d ? { it, d } : best;
+    }, null).it;
+    const mx = (ziel.x1 + ziel.x2) / 2, my = (ziel.y1 + ziel.y2) / 2;
+    const dx = ziel.x2 - ziel.x1, dy = ziel.y2 - ziel.y1, len = Math.hypot(dx, dy) || 1;
+    const abstand = Math.abs((lab.x - mx) * dy - (lab.y - my) * dx) / len;
+    assert.ok(abstand > ziel.font / 2, `${lab.text} liegt auf der Linie (${abstand})`);
+  }
+  const traufen = items.filter((it) => it.text.startsWith('Traufe')).sort((a, b) => (a.y1 + a.y2) - (b.y1 + b.y2));
+  const oben = gelegt.find((l) => l.text === traufen[0].text && l.y < (traufen[0].y1 + traufen[0].y2) / 2);
+  const unten = gelegt.find((l) => l.text === traufen[1].text && l.y > (traufen[1].y1 + traufen[1].y2) / 2);
+  assert.ok(oben, 'obere Traufe steht über der Kante');
+  assert.ok(unten, 'untere Traufe steht unter der Kante');
 });
 
 test('Scan und beschädigte Datei brechen nicht ab', async () => {

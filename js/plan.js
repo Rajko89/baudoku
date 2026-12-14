@@ -1037,7 +1037,35 @@ export function findCycles(doc) {
     if (cycles.some((c) => c.sig === sig)) continue;
     cycles.push({ nodes: ids, sig, area: polyArea(ids.map((id) => nodeById(doc, id))) });
   }
-  return cycles.filter((c) => c.area > 1e-6);
+  // Ein Umriss, der an einer First geradeaus durchläuft und dabei kleinere
+  // Flächen einschließt, ist keine eigene Fläche. Sonst liegt „Maße fehlen“
+  // auf der gemeinsamen Kante und die Beschriftung rutscht nach innen.
+  return cycles.filter((c) => c.area > 1e-6 && !umrissUmKleinere(doc, c, cycles));
+}
+function laeuftGeradeaus(doc, ids) {
+  const n = ids.length;
+  for (let i = 0; i < n; i++) {
+    const a = nodeById(doc, ids[(i + n - 1) % n]);
+    const b = nodeById(doc, ids[i]);
+    const c = nodeById(doc, ids[(i + 1) % n]);
+    if (!a || !b || !c) continue;
+    const abx = b.x - a.x, aby = b.y - a.y, bcx = c.x - b.x, bcy = c.y - b.y;
+    const lab = Math.hypot(abx, aby) || 1, lbc = Math.hypot(bcx, bcy) || 1;
+    const cross = abx * bcy - aby * bcx;
+    const dot = abx * bcx + aby * bcy;
+    if (Math.abs(cross) / (lab * lbc) < 0.04 && dot > 0) return true;
+  }
+  return false;
+}
+function umrissUmKleinere(doc, cycle, cycles) {
+  if (!laeuftGeradeaus(doc, cycle.nodes)) return false;
+  const poly = cycle.nodes.map((id) => nodeById(doc, id)).filter(Boolean);
+  return cycles.some((other) => {
+    if (other === cycle || other.area >= cycle.area) return false;
+    const polyO = other.nodes.map((id) => nodeById(doc, id)).filter(Boolean);
+    const pin = interiorPoint(polyO);
+    return pointIn(poly, pin.x, pin.y);
+  });
 }
 function interiorPoint(poly) {
   let x = 0, y = 0;
@@ -1087,7 +1115,9 @@ export function outwardNormals(doc) {
       const next = { x: side.nx * sign, y: side.ny * sign };
       const prev = map.get(edge.id);
       if (!prev) map.set(edge.id, next);
-      else if (prev.x * next.x + prev.y * next.y < 0) map.set(edge.id, { conflict: true });
+      // Eine gemeinsame Kante, etwa die First, hat zwei Außenseiten.
+      // Eine Seite bleibt, damit die Beschriftung neben der Linie steht
+      // und nicht von einer Führungslinie durchgestrichen wird.
     }
   }
   return map;

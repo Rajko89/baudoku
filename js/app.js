@@ -14,7 +14,7 @@ import { skizzeAusPdf } from './pdf-skizze.js';
 import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, luftbildAusschnitt, luftbildUmPunkt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, ohneQuellenhinweis, geokodiere, landAus, utmAusWgs, gebaeudeUmPunkt, hinweisKeinDienst, hinweisNurLuft, hinweisNurUmriss } from './kataster.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.9.4';
+const APP_VERSION = 'baudoku-v1.9.5';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {

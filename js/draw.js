@@ -488,12 +488,17 @@ function paintMeasureLabels(ctx, doc, X, Y, ann, fontPx) {
   ctx.restore();
   for (const lab of layoutMeasureLabels(items)) {
     if (lab.leader) {
-      ctx.beginPath();
-      ctx.moveTo(lab.leader.x, lab.leader.y);
-      ctx.lineTo(lab.x, lab.y);
-      ctx.strokeStyle = '#8d9aa6';
-      ctx.lineWidth = Math.max(1, fontPx / 14);
-      ctx.stroke();
+      const dx = lab.x - lab.leader.x, dy = lab.y - lab.leader.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const halt = Math.max(lab.font || fontPx, 12);
+      if (len > halt + 4) {
+        ctx.beginPath();
+        ctx.moveTo(lab.leader.x, lab.leader.y);
+        ctx.lineTo(lab.x - (dx / len) * halt, lab.y - (dy / len) * halt);
+        ctx.strokeStyle = '#8d9aa6';
+        ctx.lineWidth = Math.max(1, fontPx / 14);
+        ctx.stroke();
+      }
     }
     ctx.save();
     ctx.translate(lab.x, lab.y);

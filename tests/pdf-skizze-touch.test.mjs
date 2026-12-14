@@ -64,6 +64,18 @@ async function zug(page, client, pts, pointer) {
 function at(page, nx, ny) {
   return page.evaluate(([x, y]) => window.__baudoku.draw.clientPoint(x, y), [nx, ny]);
 }
+async function sauber(page, tag) {
+  const stand = await page.evaluate(() => {
+    const faces = window.__baudoku.draw.faces();
+    const texte = window.__baudoku.draw.edgeEnds().map((e) => e.measureText).filter(Boolean).sort();
+    const masse = window.__baudoku.draw.edgeEnds().map((e) => e.m).filter((v) => v != null).sort((a, b) => a - b);
+    return { faces: faces.map((f) => f.text), ok: faces.every((f) => f.ok), texte, masse };
+  });
+  assert.equal(stand.ok, true, tag + ' ' + stand.faces.join(' | '));
+  assert.ok(stand.faces.every((t) => !/Maße fehlen|Widerspruch/.test(t)), tag + ' ' + stand.faces.join(' | '));
+  assert.deepEqual(stand.texte, ['First 52,20 m', 'Traufe 52,20 m', 'Traufe 52,20 m'], tag);
+  assert.deepEqual(stand.masse, [6.3, 6.3, 6.3, 6.3, 52.2, 52.2, 52.2], tag);
+}
 async function projekt(page, name) {
   await page.goto(base);
   await page.evaluate(() => localStorage.setItem('baudoku-ink', JSON.stringify({ color: '#2b8a3e', width: 0.018 })));
@@ -114,6 +126,14 @@ try {
     assert.deepEqual(geo.namen, ['First', 'Traufe', 'Traufe'], tag);
     assert.ok(geo.farbe.every((c) => c === '#111111'), tag);
     assert.equal(geo.titel, 'Musterweg 1', tag);
+    await sauber(page, tag);
+    if (tag === '390') {
+      await page.evaluate(() => { const t = document.querySelector('#toast'); if (t) t.style.display = 'none'; });
+      await tippe(page, '#draw-fold', pointer);
+      await page.waitForFunction(() => document.querySelector('.draw-tools').hidden);
+      await page.screenshot({ path: join(art, 'baudoku-pdf-import-skizze.png') });
+      await tippe(page, '#draw-unfold', pointer);
+    }
     if (await page.locator('#symbolBar').isHidden()) await tippe(page, '#draw-symbols', pointer);
     await tippe(page, '#symbolBar button >> text=Kamin', pointer);
     await page.waitForFunction(() => window.__baudoku.draw.shapes().some((s) => s.kind === 'kamin'));
@@ -126,12 +146,21 @@ try {
       const s = window.__baudoku.draw.shapes().find((z) => z.kind === 'kamin');
       return s && Math.hypot(s.x - x, s.y - y) < 0.15;
     }, [geo.symbol.x, geo.symbol.y]);
+    await tippe(page, '#draw-line', pointer);
+    await zug(page, client, [await at(page, 0.18, 0.12), await at(page, 0.42, 0.12)], pointer);
+    await page.waitForFunction(() => window.__baudoku.draw.edges() >= 8);
+    const neu = await page.evaluate(() => {
+      const e = window.__baudoku.draw.edgeEnds().find((x) => x.m == null);
+      return { x: (e.x1 + e.x2) / 2, y: (e.y1 + e.y2) / 2 };
+    });
     await tippe(page, '#draw-measure', pointer);
-    await zug(page, client, [await at(page, geo.mass.x, geo.mass.y)], pointer);
-    await page.locator('#drawInput').fill('6,40');
+    await zug(page, client, [await at(page, neu.x, neu.y)], pointer);
+    await page.locator('#drawInput').fill('1,50');
     await page.locator('#drawUnit').selectOption('m');
     await page.locator('#drawForm button[type="submit"]').click();
-    await page.waitForFunction(() => window.__baudoku.draw.edgeEnds().some((e) => e.m === 6.4));
+    await page.waitForFunction(() => window.__baudoku.draw.edgeEnds().some((e) => e.m === 1.5));
+    const bleiben = await page.evaluate(() => window.__baudoku.draw.edgeEnds().map((e) => e.m).filter((v) => v === 6.3 || v === 52.2).sort((a, b) => a - b));
+    assert.deepEqual(bleiben, [6.3, 6.3, 6.3, 6.3, 52.2, 52.2, 52.2], tag);
     await tippe(page, '#draw-line', pointer);
     await tippe(page, '#draw-lock', pointer);
     await zug(page, client, [await at(page, geo.flaeche.x, geo.flaeche.y)], pointer);
@@ -144,12 +173,6 @@ try {
     const nachher = await page.evaluate(() => window.__baudoku.draw.edgeEnds().map((e) => [e.x1, e.y1, e.x2, e.y2]));
     assert.deepEqual(nachher, vorher, tag + ' fixierte Kanten bleiben');
     assert.ok(await page.evaluate(() => window.__baudoku.draw.fixedCount() >= 4), tag);
-    await page.evaluate(() => { const t = document.querySelector('#toast'); if (t) t.style.display = 'none'; });
-    if (tag === '390') {
-      await tippe(page, '#draw-fold', pointer);
-      await page.waitForFunction(() => document.querySelector('.draw-tools').hidden);
-      await page.screenshot({ path: join(art, 'baudoku-pdf-import-skizze.png') });
-    }
     await tippe(page, '#drawBack', pointer);
     await page.locator('button[data-tab="export"]').click();
     for (const id of ['#oPh', '#oNo', '#oAm', '#oMi', '#oSk']) await page.locator(id).uncheck();
@@ -171,36 +194,23 @@ try {
   }
 
   if (privat) {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'de-DE', hasTouch: true, isMobile: true });
-    page.on('pageerror', (e) => { throw e; });
-    const client = await arm(page);
-    await projekt(page, 'Beispiel');
-    await page.locator('#in-pdf').setInputFiles(privat);
-    await page.waitForFunction(() => window.__baudoku.draw && window.__baudoku.draw.edges() === 7);
-    const lage = await page.evaluate(() => {
-      const es = window.__baudoku.draw.edgeEnds();
-      const xs = es.flatMap((e) => [e.x1, e.x2]);
-      const ys = es.flatMap((e) => [e.y1, e.y2]);
-      return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: Math.min(...ys) + (Math.max(...ys) - Math.min(...ys)) * 0.28, n: es.length };
-    });
-    assert.equal(lage.n, 7);
-    if (await page.locator('#symbolBar').isHidden()) await tippe(page, '#draw-symbols', 'touch');
-    await tippe(page, '#symbolBar button >> text=Kamin', 'touch');
-    await page.waitForFunction(() => window.__baudoku.draw.shapes().some((s) => s.kind === 'kamin'));
-    const vonSym = await at(page, 0.16, 0.2);
-    const nachSym = await at(page, lage.x, lage.y);
-    const schritte = [];
-    for (let i = 0; i <= 8; i++) schritte.push({ x: vonSym.x + (nachSym.x - vonSym.x) * i / 8, y: vonSym.y + (nachSym.y - vonSym.y) * i / 8 });
-    await zug(page, client, schritte, 'touch');
-    await page.waitForFunction(([x, y]) => {
-      const s = window.__baudoku.draw.shapes().find((z) => z.kind === 'kamin');
-      return s && Math.hypot(s.x - x, s.y - y) < 0.15;
-    }, [lage.x, lage.y]);
-    await tippe(page, '#draw-fold', 'touch');
-    await page.waitForFunction(() => document.querySelector('.draw-tools').hidden);
-    await page.evaluate(() => { const t = document.querySelector('#toast'); if (t) t.style.display = 'none'; });
-    await page.screenshot({ path: join(art, 'baudoku-pdf-import-beispiel.png') });
-    await page.close();
+    for (const [tag, viewport, pointer] of [
+      ['390', { width: 390, height: 844 }, 'touch'],
+      ['1366', { width: 1366, height: 768 }, 'mouse'],
+    ]) {
+      const page = await browser.newPage({ viewport, locale: 'de-DE', hasTouch: true, isMobile: pointer === 'touch' });
+      page.on('pageerror', (e) => { throw e; });
+      if (pointer === 'touch') await arm(page);
+      await projekt(page, 'Beispiel ' + tag);
+      await page.locator('#in-pdf').setInputFiles(privat);
+      await page.waitForFunction(() => window.__baudoku.draw && window.__baudoku.draw.edges() === 7);
+      await sauber(page, 'Beispiel ' + tag);
+      await page.evaluate(() => { const t = document.querySelector('#toast'); if (t) t.style.display = 'none'; });
+      await tippe(page, '#draw-fold', pointer);
+      await page.waitForFunction(() => document.querySelector('.draw-tools').hidden);
+      await page.screenshot({ path: join(art, `baudoku-pdf-import-beispiel-${tag}.png`) });
+      await page.close();
+    }
   }
 } finally {
   await browser.close();
