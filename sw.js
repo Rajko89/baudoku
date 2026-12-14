@@ -1,8 +1,8 @@
 // Service Worker: App-Shell offline verfügbar (Cache-first), Daten liegen in IndexedDB.
 // Alle URLs werden relativ zum Skript aufgelöst, damit die App unter einem Unterpfad
 // (z. B. https://rajko89.github.io/baudoku/) funktioniert.
-// v1.9.5: PDF-Import ohne Flächenhinweis „Maße fehlen“, Symbole VELUX Fenster und Gaube.
-const VERSION = 'baudoku-v1.9.5';
+// v1.9.6: Vorlagen nach Dachform.
+const VERSION = 'baudoku-v1.9.6';
 const ASSET_PATHS = [
   './',
   './index.html',
@@ -24,6 +24,7 @@ const ASSET_PATHS = [
   './js/kataster.js',
   './js/pdf-skizze.js',
   './js/gebaeude.js',
+  './js/dachformen.js',
   './vendor/jspdf.umd.min.js',
   './vendor/jszip.min.js',
   './icons/icon-192.png',

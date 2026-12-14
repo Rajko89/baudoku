@@ -1040,7 +1040,7 @@ export function findCycles(doc) {
   // Ein Umriss, der an einer First geradeaus durchläuft und dabei kleinere
   // Flächen einschließt, ist keine eigene Fläche. Sonst liegt „Maße fehlen“
   // auf der gemeinsamen Kante und die Beschriftung rutscht nach innen.
-  return cycles.filter((c) => c.area > 1e-6 && !umrissUmKleinere(doc, c, cycles));
+  return cycles.filter((c) => c.area > 1e-6 && !umrissUmKleinere(doc, c, cycles) && !enthaeltTeilflaeche(doc, c, cycles));
 }
 function laeuftGeradeaus(doc, ids) {
   const n = ids.length;
@@ -1056,6 +1056,28 @@ function laeuftGeradeaus(doc, ids) {
     if (Math.abs(cross) / (lab * lbc) < 0.04 && dot > 0) return true;
   }
   return false;
+}
+function teiltKnotenfolge(aeusser, innen) {
+  const kanten = new Set();
+  for (let i = 0; i < innen.nodes.length; i++) {
+    const a = innen.nodes[i], b = innen.nodes[(i + 1) % innen.nodes.length];
+    kanten.add(a + '>' + b);
+    kanten.add(b + '>' + a);
+  }
+  for (let i = 0; i < aeusser.nodes.length; i++) {
+    const a = aeusser.nodes[i], b = aeusser.nodes[(i + 1) % aeusser.nodes.length];
+    if (kanten.has(a + '>' + b)) return true;
+  }
+  return false;
+}
+function enthaeltTeilflaeche(doc, cycle, cycles) {
+  const poly = cycle.nodes.map((id) => nodeById(doc, id)).filter(Boolean);
+  return cycles.some((other) => {
+    if (other === cycle || other.area >= cycle.area * 0.98) return false;
+    if (!teiltKnotenfolge(cycle, other)) return false;
+    const pin = interiorPoint(other.nodes.map((id) => nodeById(doc, id)).filter(Boolean));
+    return pointIn(poly, pin.x, pin.y);
+  });
 }
 function umrissUmKleinere(doc, cycle, cycles) {
   if (!laeuftGeradeaus(doc, cycle.nodes)) return false;

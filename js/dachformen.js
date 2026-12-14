@@ -1,0 +1,479 @@
+// Draufsichten der gängigen Dachformen, selbst aus den Maßen aufgebaut.
+// Quellen im Bericht: Fertighauskaufen-Report, dach.de, VELUX Magazin, Wikipedia „Dachform“.
+
+import { emptyDoc, addLine, setMeasure, setEdgeName } from './plan.js';
+
+function r2(n) { return Math.round(n * 100) / 100; }
+function hip(dx, dy) { return r2(Math.hypot(dx, dy)); }
+
+function modell() {
+  const knoten = [];
+  const kanten = [];
+  const rechte = [];
+  const p = (x, y) => { const id = 'p' + knoten.length; knoten.push({ id, x, y }); return id; };
+  const k = (a, b, name, mass) => { if (a === b) return; kanten.push({ a, b, name, mass: r2(mass) }); };
+  const recht = (knotenId, nachbarA, nachbarB) => rechte.push({ knoten: knotenId, a: nachbarA, b: nachbarB });
+  return { knoten, kanten, rechte, p, k, recht };
+}
+
+function satteldach(m) {
+  const L = m.laenge, B = m.breite, g = modell();
+  const tl = g.p(0, 0), tr = g.p(L, 0), br = g.p(L, B), bl = g.p(0, B);
+  const rl = g.p(0, B / 2), rr = g.p(L, B / 2);
+  g.k(tl, tr, 'Traufe', L); g.k(bl, br, 'Traufe', L); g.k(rl, rr, 'First', L);
+  g.k(tl, rl, 'Ortgang', B / 2); g.k(rl, bl, 'Ortgang', B / 2);
+  g.k(tr, rr, 'Ortgang', B / 2); g.k(rr, br, 'Ortgang', B / 2);
+  g.recht(tl, tr, rl); g.recht(tr, tl, rr); g.recht(bl, br, rl); g.recht(br, bl, rr);
+  g.recht(rl, tl, rr); g.recht(rl, bl, rr); g.recht(rr, tr, rl); g.recht(rr, br, rl);
+  return g;
+}
+
+function walmdach(m) {
+  const L = m.laenge, B = m.breite;
+  let F = m.first == null ? Math.max(0.4, L - B) : m.first;
+  F = Math.min(L - 0.2, Math.max(0.2, F));
+  const s = (L - F) / 2, g = modell();
+  const tl = g.p(0, 0), tr = g.p(L, 0), br = g.p(L, B), bl = g.p(0, B);
+  const rl = g.p(s, B / 2), rr = g.p(L - s, B / 2);
+  const grat = hip(s, B / 2);
+  g.k(tl, tr, 'Traufe', L); g.k(bl, br, 'Traufe', L);
+  g.k(tl, bl, 'Traufe', B); g.k(tr, br, 'Traufe', B);
+  g.k(rl, rr, 'First', F);
+  g.k(tl, rl, 'Grat', grat); g.k(bl, rl, 'Grat', grat);
+  g.k(tr, rr, 'Grat', grat); g.k(br, rr, 'Grat', grat);
+  g.recht(tl, tr, bl); g.recht(tr, tl, br); g.recht(bl, tl, br); g.recht(br, tr, bl);
+  return g;
+}
+
+function krueppelwalm(m) {
+  const L = m.laenge, B = m.breite;
+  const kw = Math.min(m.walm ?? Math.min(B * 0.18, L * 0.12), B / 2 - 0.2, L / 2 - 0.2);
+  const g = modell();
+  const tl = g.p(0, 0), tr = g.p(L, 0), br = g.p(L, B), bl = g.p(0, B);
+  const p1 = g.p(0, B / 2 - kw), p2 = g.p(0, B / 2 + kw);
+  const q1 = g.p(L, B / 2 - kw), q2 = g.p(L, B / 2 + kw);
+  const rl = g.p(kw, B / 2), rr = g.p(L - kw, B / 2);
+  const grat = hip(kw, kw);
+  g.k(tl, tr, 'Traufe', L); g.k(bl, br, 'Traufe', L);
+  g.k(tl, p1, 'Ortgang', B / 2 - kw); g.k(p2, bl, 'Ortgang', B / 2 - kw);
+  g.k(tr, q1, 'Ortgang', B / 2 - kw); g.k(q2, br, 'Ortgang', B / 2 - kw);
+  g.k(p1, p2, 'Giebel', kw * 2); g.k(q1, q2, 'Giebel', kw * 2);
+  g.k(rl, rr, 'First', L - 2 * kw);
+  g.k(p1, rl, 'Grat', grat); g.k(p2, rl, 'Grat', grat);
+  g.k(q1, rr, 'Grat', grat); g.k(q2, rr, 'Grat', grat);
+  g.recht(tl, tr, p1); g.recht(bl, br, p2); g.recht(tr, tl, q1); g.recht(br, bl, q2);
+  return g;
+}
+
+function zeltdach(m) {
+  const L = m.laenge, B = m.breite, g = modell();
+  const d = Math.abs(L - B);
+  if (d < 0.05) {
+    const c = g.p(L / 2, B / 2);
+    const tl = g.p(0, 0), tr = g.p(L, 0), br = g.p(L, B), bl = g.p(0, B);
+    const grat = hip(L / 2, B / 2);
+    g.k(tl, tr, 'Traufe', L); g.k(tr, br, 'Traufe', B); g.k(br, bl, 'Traufe', L); g.k(bl, tl, 'Traufe', B);
+    g.k(tl, c, 'Grat', grat); g.k(tr, c, 'Grat', grat); g.k(br, c, 'Grat', grat); g.k(bl, c, 'Grat', grat);
+    g.recht(tl, tr, bl); g.recht(tr, tl, br); g.recht(br, tr, bl); g.recht(bl, tl, br);
+    return g;
+  }
+  return walmdach({ ...m, first: d });
+}
+
+function pultdach(m) {
+  const L = m.laenge, B = m.breite, g = modell();
+  const tl = g.p(0, 0), tr = g.p(L, 0), br = g.p(L, B), bl = g.p(0, B);
+  g.k(tl, tr, 'First', L); g.k(bl, br, 'Traufe', L);
+  g.k(tl, bl, 'Ortgang', B); g.k(tr, br, 'Ortgang', B);
+  g.recht(tl, tr, bl); g.recht(tr, tl, br); g.recht(bl, tl, br); g.recht(br, tr, bl);
+  return g;
+}
+
+function versetztesPult(m) {
+  const L = m.laenge, B = m.breite;
+  const v = Math.min(L - 0.4, Math.max(0.4, m.versatz ?? L * 0.55));
+  const g = modell();
+  const tl = g.p(0, 0), tm = g.p(v, 0), tr = g.p(L, 0);
+  const bl = g.p(0, B), bm = g.p(v, B), br = g.p(L, B);
+  g.k(tl, tm, 'First', v); g.k(tm, tr, 'First', L - v);
+  g.k(bl, bm, 'Traufe', v); g.k(bm, br, 'Traufe', L - v);
+  g.k(tl, bl, 'Ortgang', B); g.k(tr, br, 'Ortgang', B);
+  g.k(tm, bm, 'Versatz', B);
+  g.recht(tl, tm, bl); g.recht(tr, tm, br); g.recht(bl, bm, tl); g.recht(br, bm, tr);
+  g.recht(tm, tl, bm); g.recht(tm, tr, bm); g.recht(bm, bl, tm); g.recht(bm, br, tm);
+  return g;
+}
+
+function flachRechteck(m) {
+  const L = m.laenge, B = m.breite, g = modell();
+  const tl = g.p(0, 0), tr = g.p(L, 0), br = g.p(L, B), bl = g.p(0, B);
+  g.k(tl, tr, 'Attika', L); g.k(bl, br, 'Attika', L);
+  g.k(tl, bl, 'Attika', B); g.k(tr, br, 'Attika', B);
+  g.recht(tl, tr, bl); g.recht(tr, tl, br); g.recht(bl, tl, br); g.recht(br, tr, bl);
+  return g;
+}
+
+function flachL(m) {
+  const L = m.laenge, B = m.breite;
+  const S = Math.min(m.schenkel, L - 0.4), T = Math.min(m.steg, B - 0.4);
+  const g = modell();
+  const a = g.p(0, 0), b = g.p(S, 0), c = g.p(S, B - T), d = g.p(L, B - T), e = g.p(L, B), f = g.p(0, B);
+  g.k(a, b, 'Attika', S); g.k(b, c, 'Attika', B - T); g.k(c, d, 'Attika', L - S);
+  g.k(d, e, 'Attika', T); g.k(e, f, 'Attika', L); g.k(f, a, 'Attika', B);
+  g.recht(a, b, f); g.recht(b, a, c); g.recht(c, b, d); g.recht(d, c, e); g.recht(e, d, f); g.recht(f, e, a);
+  return g;
+}
+
+function flachU(m) {
+  const L = m.laenge, B = m.breite;
+  const S = Math.min(m.schenkel, L / 2 - 0.3), T = Math.min(m.steg, B - 0.4);
+  const g = modell();
+  const a = g.p(0, 0), b = g.p(S, 0), c = g.p(S, B - T), d = g.p(L - S, B - T);
+  const e = g.p(L - S, 0), f = g.p(L, 0), h = g.p(L, B), i = g.p(0, B);
+  g.k(a, b, 'Attika', S); g.k(b, c, 'Attika', B - T); g.k(c, d, 'Attika', L - 2 * S);
+  g.k(d, e, 'Attika', B - T); g.k(e, f, 'Attika', S); g.k(f, h, 'Attika', B);
+  g.k(h, i, 'Attika', L); g.k(i, a, 'Attika', B);
+  [a, b, c, d, e, f, h, i].forEach((n, idx, arr) => {
+    const prev = arr[(idx + arr.length - 1) % arr.length];
+    const next = arr[(idx + 1) % arr.length];
+    g.recht(n, prev, next);
+  });
+  return g;
+}
+
+function flachT(m) {
+  const L = m.laenge, B = m.breite;
+  const S = Math.min(m.schenkel, L - 0.4), T = Math.min(m.steg, B - 0.4);
+  const x0 = (L - S) / 2, g = modell();
+  const a = g.p(0, 0), b = g.p(L, 0), c = g.p(L, T), d = g.p(x0 + S, T);
+  const e = g.p(x0 + S, B), f = g.p(x0, B), h = g.p(x0, T), i = g.p(0, T);
+  g.k(a, b, 'Attika', L); g.k(b, c, 'Attika', T); g.k(c, d, 'Attika', (L - S) / 2);
+  g.k(d, e, 'Attika', B - T); g.k(e, f, 'Attika', S); g.k(f, h, 'Attika', B - T);
+  g.k(h, i, 'Attika', (L - S) / 2); g.k(i, a, 'Attika', T);
+  [a, b, c, d, e, f, h, i].forEach((n, idx, arr) => g.recht(n, arr[(idx + arr.length - 1) % arr.length], arr[(idx + 1) % arr.length]));
+  return g;
+}
+
+function mansard(m) {
+  const L = m.laenge, B = m.breite;
+  const K = Math.min(m.knick ?? B * 0.22, B / 2 - 0.3);
+  const g = modell();
+  const tl = g.p(0, 0), tr = g.p(L, 0), br = g.p(L, B), bl = g.p(0, B);
+  const a = g.p(0, K), b = g.p(L, K), c = g.p(0, B - K), d = g.p(L, B - K);
+  const rl = g.p(0, B / 2), rr = g.p(L, B / 2);
+  g.k(tl, tr, 'Traufe', L); g.k(bl, br, 'Traufe', L);
+  g.k(a, b, 'Knick', L); g.k(c, d, 'Knick', L); g.k(rl, rr, 'First', L);
+  g.k(tl, a, 'Ortgang', K); g.k(a, rl, 'Ortgang', B / 2 - K); g.k(rl, c, 'Ortgang', B / 2 - K); g.k(c, bl, 'Ortgang', K);
+  g.k(tr, b, 'Ortgang', K); g.k(b, rr, 'Ortgang', B / 2 - K); g.k(rr, d, 'Ortgang', B / 2 - K); g.k(d, br, 'Ortgang', K);
+  g.recht(tl, tr, a); g.recht(tr, tl, b); g.recht(bl, br, c); g.recht(br, bl, d);
+  g.recht(a, tl, b); g.recht(a, rl, b); g.recht(b, tr, a); g.recht(b, rr, a);
+  g.recht(rl, a, rr); g.recht(rl, c, rr); g.recht(rr, b, rl); g.recht(rr, d, rl);
+  g.recht(c, rl, d); g.recht(c, bl, d); g.recht(d, rr, c); g.recht(d, br, c);
+  return g;
+}
+
+function mansardwalm(m) {
+  const basis = walmdach(m);
+  const L = m.laenge, B = m.breite;
+  let F = m.first == null ? Math.max(0.4, L - B) : m.first;
+  F = Math.min(L - 0.2, Math.max(0.2, F));
+  const s = (L - F) / 2;
+  const t = 0.42;
+  const ecken = [[0, 0], [L, 0], [L, B], [0, B]];
+  const first = [[s, B / 2], [L - s, B / 2], [L - s, B / 2], [s, B / 2]];
+  const g = modell();
+  const map = new Map(basis.knoten.map((n) => [n.id, g.p(n.x, n.y)]));
+  for (const kante of basis.kanten) g.k(map.get(kante.a), map.get(kante.b), kante.name, kante.mass);
+  for (const recht of basis.rechte) g.recht(map.get(recht.knoten), map.get(recht.a), map.get(recht.b));
+  const knick = ecken.map((e, i) => g.p(e[0] + (first[i][0] - e[0]) * t, e[1] + (first[i][1] - e[1]) * t));
+  for (let i = 0; i < 4; i++) g.k(knick[i], knick[(i + 1) % 4], 'Knick', hip(knick[(i + 1) % 4] && 0, 0) || 0);
+  const punkte = knick.map((id) => g.knoten.find((n) => n.id === id));
+  for (let i = 0; i < 4; i++) {
+    const a = punkte[i], b = punkte[(i + 1) % 4];
+    g.kanten[g.kanten.length - 4 + i].mass = hip(b.x - a.x, b.y - a.y);
+  }
+  return g;
+}
+
+function sattelGaube(m) {
+  const L = m.laenge, B = m.breite;
+  const gB = Math.min(m.gaubenbreite ?? L * 0.28, L - 0.6);
+  const gT = Math.min(m.gaubentiefe ?? B * 0.28, B / 2 - 0.3);
+  const g = satteldach(m);
+  const x0 = (L - gB) / 2, x1 = x0 + gB;
+  const yFront = B, yRueck = B - gT;
+  const h = modell();
+  const map = new Map();
+  for (const n of g.knoten) map.set(n.id, h.p(n.x, n.y));
+  const unten = g.kanten.find((k) => k.name === 'Traufe' && g.knoten.find((n) => n.id === k.a).y > B / 2);
+  const links = g.knoten.find((n) => n.x === 0 && n.y === B);
+  const rechts = g.knoten.find((n) => n.x === L && n.y === B);
+  const kanten = g.kanten.filter((k) => k !== unten);
+  for (const k of kanten) h.k(map.get(k.a), map.get(k.b), k.name, k.mass);
+  const bl = map.get(links.id), br = map.get(rechts.id);
+  const gl = h.p(x0, B), gr = h.p(x1, B);
+  h.k(bl, gl, 'Traufe', x0); h.k(gr, br, 'Traufe', L - x1); h.k(gl, gr, 'Gaube', gB);
+  const g1 = h.p(x0, yRueck), g2 = h.p(x1, yRueck);
+  h.k(gl, g1, 'Gaube', gT); h.k(gr, g2, 'Gaube', gT); h.k(g1, g2, 'Gaube', gB);
+  h.k(h.p(x0 + gB / 2, yRueck), h.p(x0 + gB / 2, yFront), 'First', gT);
+  for (const recht of g.rechte) {
+    if (g.knoten.find((n) => n.id === recht.knoten).y === B && (recht.a === links.id || recht.b === links.id || recht.a === rechts.id || recht.b === rechts.id)) continue;
+    if ([recht.knoten, recht.a, recht.b].every((id) => map.has(id))) h.recht(map.get(recht.knoten), map.get(recht.a), map.get(recht.b));
+  }
+  return h;
+}
+
+function lSattel(m, mitWalm) {
+  const L = m.laenge, B = m.breite;
+  const S = Math.min(m.schenkel, L - 0.5), T = Math.min(m.steg, B - 0.5);
+  const g = modell();
+  const A = g.p(0, 0), Bp = g.p(S, 0), C = g.p(S, B - T), D = g.p(L, B - T), E = g.p(L, B), F = g.p(0, B);
+  g.k(A, Bp, 'Traufe', S); g.k(Bp, C, 'Ortgang', B - T); g.k(C, D, 'Traufe', L - S);
+  g.k(D, E, 'Ortgang', T); g.k(E, F, 'Traufe', L); g.k(F, A, 'Ortgang', B);
+  const tH = T / 2, tV = S / 2;
+  let Vx, Vy;
+  if (tH <= tV) { Vx = S - tH; Vy = B - T / 2; }
+  else { Vx = S / 2; Vy = (B - T) + tV; }
+  const topY = mitWalm ? Math.min(S, T) * 0.35 : 0;
+  const endX = mitWalm ? L - Math.min(S, T) * 0.35 : L;
+  const kreuzX = S / 2, kreuzY = B - T / 2;
+  const top = g.p(kreuzX, topY);
+  const rechtEnd = g.p(endX, kreuzY);
+  const kreuz = g.p(kreuzX, kreuzY);
+  g.k(top, kreuz, 'First', r2(kreuzY - topY));
+  g.k(kreuz, rechtEnd, 'First', r2(endX - kreuzX));
+  const tal = g.p(Vx, Vy);
+  g.k(C, tal, 'Kehle', hip(S - Vx, Vy - (B - T)));
+  if (mitWalm) {
+    g.k(A, top, 'Grat', hip(kreuzX, topY));
+    g.k(Bp, top, 'Grat', hip(S - kreuzX, topY));
+    g.k(D, rechtEnd, 'Grat', hip(L - endX, T / 2));
+    g.k(E, rechtEnd, 'Grat', hip(L - endX, T / 2));
+  } else {
+    g.k(A, top, 'Ortgang', S / 2);
+    g.k(Bp, top, 'Ortgang', S / 2);
+    g.k(D, rechtEnd, 'Ortgang', T / 2);
+    g.k(E, rechtEnd, 'Ortgang', T / 2);
+  }
+  g.recht(A, Bp, F); g.recht(Bp, A, C); g.recht(C, Bp, D); g.recht(D, C, E); g.recht(E, D, F); g.recht(F, E, A);
+  return g;
+}
+
+function kreuzdach(m) {
+  const L = m.laenge, B = m.breite, g = modell();
+  const tl = g.p(0, 0), tr = g.p(L, 0), br = g.p(L, B), bl = g.p(0, B), c = g.p(L / 2, B / 2);
+  g.k(tl, tr, 'Traufe', L); g.k(bl, br, 'Traufe', L); g.k(tl, bl, 'Traufe', B); g.k(tr, br, 'Traufe', B);
+  g.k(g.p(0, B / 2), c, 'First', L / 2); g.k(c, g.p(L, B / 2), 'First', L / 2);
+  g.k(g.p(L / 2, 0), c, 'First', B / 2); g.k(c, g.p(L / 2, B), 'First', B / 2);
+  g.recht(tl, tr, bl); g.recht(tr, tl, br); g.recht(bl, tl, br); g.recht(br, tr, bl);
+  return g;
+}
+
+function quergiebel(m) {
+  const L = m.laenge, B = m.breite;
+  const Q = Math.min(m.quer ?? L * 0.28, L - 0.8);
+  const g = satteldach(m);
+  const h = modell();
+  const map = new Map(g.knoten.map((n) => [n.id, h.p(n.x, n.y)]));
+  const unten = g.kanten.find((k) => {
+    const a = g.knoten.find((n) => n.id === k.a), b = g.knoten.find((n) => n.id === k.b);
+    return k.name === 'Traufe' && a.y > B / 2 && b.y > B / 2;
+  });
+  for (const k of g.kanten) if (k !== unten) h.k(map.get(k.a), map.get(k.b), k.name, k.mass);
+  const x0 = (L - Q) / 2, x1 = x0 + Q;
+  const bl = g.knoten.find((n) => n.x === 0 && n.y === B);
+  const br = g.knoten.find((n) => n.x === L && n.y === B);
+  const gl = h.p(x0, B), gr = h.p(x1, B);
+  h.k(map.get(bl.id), gl, 'Traufe', x0);
+  h.k(gr, map.get(br.id), 'Traufe', L - x1);
+  h.k(gl, gr, 'Traufe', Q);
+  const k1 = h.p(x0, B / 2), k2 = h.p(x1, B / 2);
+  h.k(k1, gl, 'Kehle', B / 2); h.k(k2, gr, 'Kehle', B / 2);
+  h.k(h.p(L / 2, B / 2), h.p(L / 2, B), 'First', B / 2);
+  return h;
+}
+
+function grabendach(m) {
+  const g = satteldach(m);
+  for (const k of g.kanten) {
+    if (k.name === 'First') k.name = 'Kehle';
+    else if (k.name === 'Traufe') k.name = 'First';
+  }
+  return g;
+}
+
+function sheddach(m) {
+  const L = m.laenge, B = m.breite, n = Math.max(2, Math.min(6, m.felder || 3));
+  const g = modell();
+  const teil = B / n;
+  for (let i = 0; i < n; i++) {
+    const y0 = i * teil, y1 = (i + 1) * teil;
+    const a = g.p(0, y0), b = g.p(L, y0), c = g.p(L, y1), d = g.p(0, y1);
+    g.k(a, b, i === 0 ? 'First' : 'Stoß', L);
+    g.k(d, c, 'Traufe', L);
+    g.k(a, d, 'Ortgang', teil); g.k(b, c, 'Ortgang', teil);
+    g.recht(a, b, d); g.recht(b, a, c); g.recht(d, c, a); g.recht(c, d, b);
+  }
+  return g;
+}
+
+function tonne(m, nameMitte) {
+  const g = satteldach(m);
+  for (const k of g.kanten) if (k.name === 'First') k.name = nameMitte;
+  return g;
+}
+
+function turmdach(m) {
+  return zeltdach({ laenge: m.seite, breite: m.seite });
+}
+
+function garage(m) {
+  const L = m.laenge, B = m.breite, g = modell();
+  const tl = g.p(0, 0), tm = g.p(L / 2, 0), tr = g.p(L, 0);
+  const bl = g.p(0, B), bm = g.p(L / 2, B), br = g.p(L, B);
+  g.k(tl, tm, 'Attika', L / 2); g.k(tm, tr, 'Attika', L / 2);
+  g.k(bl, bm, 'Attika', L / 2); g.k(bm, br, 'Attika', L / 2);
+  g.k(tl, bl, 'Attika', B); g.k(tr, br, 'Attika', B);
+  g.k(tm, bm, 'Fuge', B);
+  g.recht(tl, tm, bl); g.recht(tr, tm, br); g.recht(bl, bm, tl); g.recht(br, bm, tr);
+  g.recht(tm, tl, bm); g.recht(tm, tr, bm); g.recht(bm, bl, tm); g.recht(bm, br, tm);
+  return g;
+}
+
+function tSattel(m) {
+  const L = m.laenge, B = m.breite;
+  const S = Math.min(m.schenkel, L - 0.6), T = Math.min(m.steg, B - 0.5);
+  const g = modell();
+  const x0 = (L - S) / 2;
+  const a = g.p(0, 0), b = g.p(L, 0), c = g.p(L, T), d = g.p(x0 + S, T);
+  const e = g.p(x0 + S, B), f = g.p(x0, B), h = g.p(x0, T), i = g.p(0, T);
+  g.k(a, b, 'Traufe', L); g.k(b, c, 'Ortgang', T); g.k(c, d, 'Traufe', (L - S) / 2);
+  g.k(d, e, 'Ortgang', B - T); g.k(e, f, 'Traufe', S); g.k(f, h, 'Ortgang', B - T);
+  g.k(h, i, 'Traufe', (L - S) / 2); g.k(i, a, 'Ortgang', T);
+  const j = g.p(L / 2, T / 2);
+  g.k(g.p(0, T / 2), j, 'First', L / 2);
+  g.k(j, g.p(L, T / 2), 'First', L / 2);
+  g.k(j, g.p(L / 2, B), 'First', B - T / 2);
+  g.k(h, j, 'Kehle', hip(L / 2 - x0, T / 2));
+  g.k(d, j, 'Kehle', hip((x0 + S) - L / 2, T / 2));
+  [a, b, c, d, e, f, h, i].forEach((n, idx, arr) => g.recht(n, arr[(idx + arr.length - 1) % arr.length], arr[(idx + 1) % arr.length]));
+  return g;
+}
+
+export const DACHFORMEN = [
+  { id: 'satteldach', name: 'Satteldach', gruppe: 'Steildach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 8 }], bauen: satteldach },
+  { id: 'walmdach', name: 'Walmdach', gruppe: 'Steildach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 8 }, { key: 'first', label: 'Firstlänge', unit: 'm', wert: 4 }], bauen: walmdach },
+  { id: 'krueppelwalm', name: 'Krüppelwalmdach', gruppe: 'Steildach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 8 }, { key: 'walm', label: 'Walmtiefe', unit: 'm', wert: 1.4 }], bauen: krueppelwalm },
+  { id: 'zeltdach', name: 'Zeltdach', gruppe: 'Steildach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 8 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 8 }], bauen: zeltdach },
+  { id: 'pultdach', name: 'Pultdach', gruppe: 'Steildach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 10 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 6 }], bauen: pultdach },
+  { id: 'versetztes-pult', name: 'Versetztes Pultdach', gruppe: 'Steildach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 8 }, { key: 'versatz', label: 'Versatz', unit: 'm', wert: 6.6 }], bauen: versetztesPult },
+  { id: 'mansard', name: 'Mansarddach', gruppe: 'Steildach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 8 }, { key: 'knick', label: 'Knickabstand', unit: 'm', wert: 1.6 }], bauen: mansard },
+  { id: 'mansardwalm', name: 'Mansardwalmdach', gruppe: 'Steildach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 8 }, { key: 'first', label: 'Firstlänge', unit: 'm', wert: 4 }], bauen: mansardwalm },
+  { id: 'sattel-gaube', name: 'Satteldach mit Gaube', gruppe: 'Steildach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 8 }, { key: 'gaubenbreite', label: 'Gaubenbreite', unit: 'm', wert: 3 }, { key: 'gaubentiefe', label: 'Gaubentiefe', unit: 'm', wert: 2 }], bauen: sattelGaube },
+  { id: 'sattel-l', name: 'Satteldach L-Form', gruppe: 'Steildach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 10 }, { key: 'schenkel', label: 'Schenkelbreite', unit: 'm', wert: 5 }, { key: 'steg', label: 'Stegbreite', unit: 'm', wert: 5 }], bauen: (m) => lSattel(m, false) },
+  { id: 'walm-l', name: 'Walmdach L-Form', gruppe: 'Steildach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 10 }, { key: 'schenkel', label: 'Schenkelbreite', unit: 'm', wert: 5 }, { key: 'steg', label: 'Stegbreite', unit: 'm', wert: 5 }], bauen: (m) => lSattel(m, true) },
+  { id: 'sattel-t', name: 'Satteldach T-Form', gruppe: 'Steildach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 10 }, { key: 'schenkel', label: 'Stielbreite', unit: 'm', wert: 4 }, { key: 'steg', label: 'Riegelbreite', unit: 'm', wert: 4 }], bauen: tSattel },
+  { id: 'quergiebel', name: 'Satteldach mit Quergiebel', gruppe: 'Steildach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 8 }, { key: 'quer', label: 'Giebelbreite', unit: 'm', wert: 3.2 }], bauen: quergiebel },
+  { id: 'kreuzdach', name: 'Kreuzdach', gruppe: 'Steildach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 10 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 10 }], bauen: kreuzdach },
+  { id: 'fusswalm', name: 'Fußwalmdach', gruppe: 'Steildach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 8 }, { key: 'first', label: 'Firstlänge', unit: 'm', wert: 9 }], bauen: walmdach },
+  { id: 'turmdach', name: 'Turmdach', gruppe: 'Steildach', felder: [{ key: 'seite', label: 'Seitenlänge', unit: 'm', wert: 6 }], bauen: turmdach },
+  { id: 'flach-rechteck', name: 'Flachdach rechteckig', gruppe: 'Flachdach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 8 }], bauen: flachRechteck },
+  { id: 'flach-l', name: 'Flachdach L-Form', gruppe: 'Flachdach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 10 }, { key: 'schenkel', label: 'Schenkelbreite', unit: 'm', wert: 5 }, { key: 'steg', label: 'Stegbreite', unit: 'm', wert: 4 }], bauen: flachL },
+  { id: 'flach-u', name: 'Flachdach U-Form', gruppe: 'Flachdach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 10 }, { key: 'schenkel', label: 'Schenkelbreite', unit: 'm', wert: 3 }, { key: 'steg', label: 'Stegbreite', unit: 'm', wert: 4 }], bauen: flachU },
+  { id: 'flach-t', name: 'Flachdach T-Form', gruppe: 'Flachdach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 10 }, { key: 'schenkel', label: 'Stielbreite', unit: 'm', wert: 4 }, { key: 'steg', label: 'Riegelbreite', unit: 'm', wert: 4 }], bauen: flachT },
+  { id: 'garage', name: 'Doppelgarage Flachdach', gruppe: 'Flachdach', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 6 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 6 }], bauen: garage },
+  { id: 'graben', name: 'Grabendach', gruppe: 'Sonderformen', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 8 }], bauen: grabendach },
+  { id: 'shed', name: 'Sheddach', gruppe: 'Sonderformen', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 16 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 12 }, { key: 'felder', label: 'Felder', unit: '', wert: 3, ganz: true, min: 2, max: 6 }], bauen: sheddach },
+  { id: 'tonne', name: 'Tonnendach', gruppe: 'Sonderformen', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 8 }], bauen: (m) => tonne(m, 'Scheitel') },
+  { id: 'bogen', name: 'Bogendach', gruppe: 'Sonderformen', felder: [{ key: 'laenge', label: 'Länge', unit: 'm', wert: 12 }, { key: 'breite', label: 'Breite', unit: 'm', wert: 7 }], bauen: (m) => tonne(m, 'Scheitel') },
+];
+
+export function dachform(id) { return DACHFORMEN.find((f) => f.id === id) || null; }
+
+export function masseLesen(form, eingabe) {
+  const aus = {};
+  for (const f of form.felder) {
+    let v = eingabe && eingabe[f.key] != null && eingabe[f.key] !== '' ? Number(String(eingabe[f.key]).replace(',', '.')) : f.wert;
+    if (!Number.isFinite(v) || v <= 0) v = f.wert;
+    if (f.min) v = Math.max(f.min, v);
+    if (f.max) v = Math.min(f.max, v);
+    if (f.ganz) v = Math.round(v);
+    aus[f.key] = v;
+  }
+  return aus;
+}
+
+function q(n) { return Math.round(n * 1e6) / 1e6; }
+
+export function dachZeichnung(id, eingabe) {
+  const form = dachform(id);
+  if (!form) return null;
+  const masse = masseLesen(form, eingabe);
+  const modell = form.bauen(masse);
+  const xs = modell.knoten.map((n) => n.x), ys = modell.knoten.map((n) => n.y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const bw = Math.max(0.01, maxX - minX), bh = Math.max(0.01, maxY - minY);
+  const fit = 0.64 / Math.max(bw, bh);
+  const ox = (1 - bw * fit) / 2, oy = (1 - bh * fit) / 2;
+  const pos = new Map(modell.knoten.map((n) => [n.id, { x: q(ox + (n.x - minX) * fit), y: q(oy + (n.y - minY) * fit) }]));
+  let doc = emptyDoc();
+  for (const kante of modell.kanten) {
+    if (!pos.get(kante.a) || !pos.get(kante.b)) continue;
+    if (Math.hypot(pos.get(kante.a).x - pos.get(kante.b).x, pos.get(kante.a).y - pos.get(kante.b).y) < 1e-4) continue;
+    const vorher = doc.edges.length;
+    doc = addLine(doc, pos.get(kante.a), pos.get(kante.b), { plain: true, color: '#111111' });
+    if (doc.edges.length === vorher) continue;
+    const idKante = doc.edges.at(-1).id;
+    doc = setMeasure(doc, idKante, kante.mass, 'm');
+    if (kante.name) doc = setEdgeName(doc, idKante, kante.name);
+    const e = doc.edges.find((x) => x.id === idKante);
+    if (e) e.dachform = true;
+  }
+  const nahe = (p) => doc.nodes.find((n) => Math.hypot(n.x - p.x, n.y - p.y) < 1e-4);
+  const kanteZwischen = (a, b) => {
+    const na = nahe(a), nb = nahe(b);
+    if (!na || !nb) return null;
+    return doc.edges.find((e) => (e.a === na.id && e.b === nb.id) || (e.a === nb.id && e.b === na.id));
+  };
+  for (const recht of modell.rechte) {
+    const n = nahe(pos.get(recht.knoten));
+    const e1 = kanteZwischen(pos.get(recht.knoten), pos.get(recht.a));
+    const e2 = kanteZwischen(pos.get(recht.knoten), pos.get(recht.b));
+    if (!n || !e1 || !e2 || e1.id === e2.id) continue;
+    const key = [e1.id, e2.id].sort().join('|');
+    if ((doc.rights || []).some((r) => r.node === n.id && [r.e1, r.e2].sort().join('|') === key)) continue;
+    doc.rights.push({ id: 'r' + (doc.next++), node: n.id, e1: e1.id, e2: e2.id, fromSnap: true });
+  }
+  doc.dachform = { id, masse };
+  doc.scale = { metersPerNorm: 1 / fit };
+  return { doc, name: form.name, masse, breite: bw, hoehe: bh };
+}
+
+export function dachVorschau(id) {
+  const form = dachform(id);
+  const masse = masseLesen(form, null);
+  const modell = form.bauen(masse);
+  const xs = modell.knoten.map((n) => n.x), ys = modell.knoten.map((n) => n.y);
+  const minX = Math.min(...xs), minY = Math.min(...ys), maxX = Math.max(...xs), maxY = Math.max(...ys);
+  const w = Math.max(0.01, maxX - minX), h = Math.max(0.01, maxY - minY);
+  const pad = Math.max(w, h) * 0.08;
+  const sw = Math.max(w, h) * 0.035;
+  const linien = modell.kanten.map((k) => {
+    const a = modell.knoten.find((n) => n.id === k.a), b = modell.knoten.find((n) => n.id === k.b);
+    const beton = k.name === 'First' || k.name === 'Scheitel' || k.name === 'Kehle';
+    return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${beton ? '#1c7ed6' : '#1f2933'}" stroke-width="${sw}" stroke-linecap="round"/>`;
+  }).join('');
+  return `<svg viewBox="${minX - pad} ${minY - pad} ${w + 2 * pad} ${h + 2 * pad}" aria-hidden="true">${linien}</svg>`;
+}
+
+export function dachformAnpassen(doc, eingabe) {
+  if (!doc?.dachform?.id) return doc;
+  const neu = dachZeichnung(doc.dachform.id, eingabe);
+  if (!neu) return doc;
+  neu.doc.shapes = doc.shapes || [];
+  neu.doc.texts = doc.texts || [];
+  neu.doc.strokes = doc.strokes || [];
+  neu.doc.dims = doc.dims || [];
+  neu.doc.markers = doc.markers || [];
+  return neu.doc;
+}

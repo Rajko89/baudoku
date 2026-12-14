@@ -13,9 +13,10 @@ import { sketchProposals, importLegacyStrokes, importLegacySketch, legacyStrokes
 import { skizzeAusPdf } from './pdf-skizze.js';
 import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, luftbildAusschnitt, luftbildUmPunkt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, ohneQuellenhinweis, geokodiere, landAus, utmAusWgs, gebaeudeUmPunkt, hinweisKeinDienst, hinweisNurLuft, hinweisNurUmriss } from './kataster.js';
 import { gebaeudeAus, GEBAEUDE_FELDER } from './gebaeude.js';
+import { DACHFORMEN, dachVorschau, dachZeichnung, dachform } from './dachformen.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.9.5';
+const APP_VERSION = 'baudoku-v1.9.6';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -50,6 +51,8 @@ async function route() {
     if (parts[0] === 'draw') return await viewDraw(parts[1]);
     if (parts[0] === 'sheet') return await viewSheet(parts[1]);
     if (parts[0] === 'kataster') return await viewKataster(parts[1]);
+    if (parts[0] === 'dachform' && parts[2]) return await viewDachformMass(parts[1], parts[2]);
+    if (parts[0] === 'dachform') return await viewDachformen(parts[1]);
     go('#/');
   } catch (e) { console.error(e); APP.innerHTML = `<main><div class="card">Fehler: ${esc(e.message)}</div><a class="btn" href="#/">Zur Übersicht</a></main>`; }
 }
@@ -444,6 +447,7 @@ async function viewProject(pid, tab, q) {
     T.innerHTML = `<h2 class="sec" style="text-transform:none;color:inherit;font-size:1.25rem">Skizze</h2>
       <div class="grid2"><button class="btn primary" id="newSheet">Leeres Blatt</button><button class="btn" id="copySketch">Skizze übernehmen</button></div>
       <button class="btn block" id="pdfSketch" style="margin-top:8px">Skizze aus PDF</button>
+      <button class="btn block" id="dachform" style="margin-top:8px">Vorlage nach Dachform</button>
       <button class="btn block" id="kataster" style="margin-top:8px">Grundriss aus Kataster</button>
       <button class="btn block" id="editPhotos" style="margin-top:8px">Foto bearbeiten</button>
       <div id="copyBox"></div>
@@ -454,6 +458,7 @@ async function viewProject(pid, tab, q) {
     $('#editPhotos').onclick = () => go(`#/p/${pid}?tab=photos`);
     $('#newSheet').onclick = () => newSheet(pid);
     $('#pdfSketch').onclick = () => $('#in-pdf').click();
+    $('#dachform').onclick = () => go(`#/dachform/${pid}`);
     const pdfInput = $('#in-pdf');
     pdfInput.onchange = async () => {
       const file = pdfInput.files && pdfInput.files[0];
@@ -945,6 +950,31 @@ async function speichereLuftbild(pid, project, ring, adresse, umriss, land, punk
   const caption = zeilen.join('\n');
   const rec = { id: uid(), projectId: pid, created: Date.now(), time, timeKind: flug ? 'exif' : 'import', lat: null, lon: null, acc: null, address: adresse, source: 'dop', caption, original, stamped: r.stamped, thumb: r.thumb, width: r.width, height: r.height, measure: emptyMeasure() };
   await db.put('photos', rec);
+}
+async function viewDachformen(pid) {
+  const gruppen = ['Steildach', 'Flachdach', 'Sonderformen'];
+  const karten = (gruppe) => DACHFORMEN.filter((f) => f.gruppe === gruppe).map((f) => `<button type="button" class="dach-karte" data-nav="#/dachform/${pid}/${f.id}">${dachVorschau(f.id)}<b>${esc(f.name)}</b></button>`).join('');
+  APP.innerHTML = header('Vorlage nach Dachform', { back: `#/p/${pid}?tab=sketches` }) +
+    `<main id="dachliste">${gruppen.map((g) => `<h2 class="dach-gruppe">${g}</h2><div class="dach-liste">${karten(g)}</div>`).join('')}</main>`;
+}
+async function viewDachformMass(pid, id) {
+  const form = dachform(id);
+  if (!form) return go(`#/dachform/${pid}`);
+  const felder = form.felder.map((f) => `<label class="f">${esc(f.label)}${f.unit ? ` (${f.unit})` : ''}<input class="inp" name="${f.key}" inputmode="decimal" value="${String(f.wert).replace('.', ',')}"></label>`).join('');
+  APP.innerHTML = header(form.name, { back: `#/dachform/${pid}` }) +
+    `<main><div class="card dach-gross">${dachVorschau(id)}</div>
+    <form id="dachmass" class="card">${felder}<p class="small">Die Zeichnung wird maßstabsgerecht aus diesen Werten aufgebaut. Traufe, First, Grat und Kehle kannst du danach wie gewohnt bemaßen, mit Symbolen belegen und fixieren.</p><button class="btn primary block" type="submit">Skizze erzeugen</button></form></main>`;
+  $('#dachmass').onsubmit = async (e) => {
+    e.preventDefault();
+    const eingabe = {};
+    for (const f of form.felder) eingabe[f.key] = $('#dachmass').elements[f.key].value;
+    const z = dachZeichnung(id, eingabe);
+    if (!z) return toast('Diese Vorlage konnte nicht erzeugt werden');
+    const sheet = { id: uid(), projectId: pid, created: Date.now(), updated: Date.now(), title: form.name, width: 1400, height: 1400, strokes: [], doc: z.doc };
+    await db.put('sheets', sheet);
+    await touchProject(pid);
+    go(`#/sheet/${sheet.id}`);
+  };
 }
 async function importPdfSketch(pid, file) {
   let res;

@@ -3,6 +3,7 @@ import * as db from './db.js';
 import { parseNum, canvasToBlob, uid, modal } from './util.js';
 import { istQuellenhinweis } from './kataster.js';
 import { emptyMeasure } from './geom.js';
+import { dachform, dachformAnpassen } from './dachformen.js';
 import {
   emptyDoc, addLine, addStroke, addText, editText, moveText, deleteText, setMeasure, setEdgeStyle, toggleRight, setParallel,
   snapTarget, importLegacyStrokes, importLegacySketch, legacyStrokes,
@@ -479,12 +480,28 @@ function paintMeasureLabels(ctx, doc, X, Y, ann, fontPx) {
     if (!a || !b) continue;
     const lab = edgeLabelText(e, ann);
     if (!lab) continue;
+    const x1 = X(a.x), y1 = Y(a.y), x2 = X(b.x), y2 = Y(b.y);
+    const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+    let text = lab.text;
+    let font = fontPx;
+    ctx.font = `700 ${font}px sans-serif`;
+    if (e.dachform && ctx.measureText(text).width > len * 0.92) {
+      while (font > 11 && ctx.measureText(text).width > len * 0.92) {
+        font -= 1;
+        ctx.font = `700 ${font}px sans-serif`;
+      }
+      if (ctx.measureText(text).width > len * 0.92 && e.measure && isFinite(+e.measure.value)) {
+        text = `${fmtNum(e.measure.value)} ${e.measure.unit || 'm'}`;
+        font = fontPx;
+        ctx.font = `700 ${font}px sans-serif`;
+      }
+    }
     const n = normals.get(e.id);
     const outX = n && !n.conflict ? X(a.x + n.x) - X(a.x) : undefined;
     const outY = n && !n.conflict ? Y(a.y + n.y) - Y(a.y) : undefined;
     items.push({
-      id: e.id, x1: X(a.x), y1: Y(a.y), x2: X(b.x), y2: Y(b.y),
-      text: lab.text, textWidth: ctx.measureText(lab.text).width, font: fontPx, color: lab.color, outX, outY,
+      id: e.id, x1, y1, x2, y2,
+      text, textWidth: ctx.measureText(text).width, font, color: lab.color, outX, outY,
     });
   }
   ctx.restore();
@@ -786,6 +803,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <button type="button" id="draw-scale"><span>≡</span>Maßstab</button>
       <button type="button" id="draw-area"><span>▢</span>Fläche</button>
       <button type="button" id="draw-lock"><span>🔒</span>Fixieren</button>
+      ${doc.dachform ? '<button type="button" id="draw-dach"><span>⌂</span>Form anpassen</button>' : ''}
       ${photo ? '<button type="button" id="draw-photo"><span>▣</span><b>Foto aus</b></button>' : ''}
       <button type="button" id="draw-fold" aria-expanded="true"><span>▾</span>Weniger</button>
     </div>
@@ -2614,6 +2632,15 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     tool = 'lock';
     msg = 'Geschlossene Fläche antippen. Nochmal antippen löst die Fixierung.';
     paint();
+  };
+  const dachBtn = el.querySelector('#draw-dach');
+  if (dachBtn) dachBtn.onclick = async () => {
+    const form = dachform(doc.dachform?.id);
+    if (!form) return;
+    const felder = form.felder.map((f) => ({ name: f.key, label: f.unit ? `${f.label} (${f.unit})` : f.label, value: String(doc.dachform.masse?.[f.key] ?? f.wert).replace('.', ','), inputmode: 'decimal' }));
+    const r = await modal({ title: form.name, html: '<p>Die Dachform wird aus diesen Maßen neu aufgebaut. Symbole und Texte bleiben an ihrer Stelle.</p>', fields: felder, buttons: [{ label: 'Abbrechen', value: null }, { label: 'Anpassen', value: 'ok', cls: 'primary' }] });
+    if (!r) return;
+    await commit(dachformAnpassen(doc, r));
   };
   async function loescheAuswahl() {
     if (selectedDim) { const id = selectedDim; selectedDim = null; await commit(deleteDim(doc, id)); return; }
