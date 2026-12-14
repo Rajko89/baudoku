@@ -81,6 +81,8 @@ export const LABELED_SYMBOLS = {
   kamin: { label: 'Kamin', shape: 'rect', mark: 'K' },
   lichtkuppel: { label: 'Lichtkuppel', shape: 'rect', mark: 'LK' },
   dachausstieg: { label: 'Dachausstieg', shape: 'rect', mark: 'DA' },
+  velux: { label: 'VELUX Fenster', shape: 'rect', mark: 'V' },
+  gaube: { label: 'Gaube', shape: 'rect', mark: 'G' },
   fenster: { label: 'Fenster', shape: 'rect' },
 };
 export const SYMBOL_MIN = 0.035;
@@ -111,12 +113,12 @@ const FORM_TOOLS = [
 const STAMP_BUTTONS = [
   ['mark', 'Punkt'], ['leak', 'Undicht'], ['penetration', 'Durchdringung'],
   ['gully', 'Gully'], ['luefter', 'Lüfter'], ['sekurant', 'Sekurant'],
-  ['kamin', 'Kamin'], ['lichtkuppel', 'Lichtkuppel'], ['dachausstieg', 'Dachausstieg'], ['fenster', 'Fenster'],
+  ['kamin', 'Kamin'], ['lichtkuppel', 'Lichtkuppel'], ['dachausstieg', 'Dachausstieg'], ['velux', 'VELUX Fenster'], ['gaube', 'Gaube'], ['fenster', 'Fenster'],
 ];
 const SYMBOL_BUTTONS = [...FORM_TOOLS.map(([k, name]) => [k, name]), ...STAMP_BUTTONS];
 const LEGEND_NAMES = {
   arrow: 'Pfeil', mark: 'Punkt', damage: 'Schaden', leak: 'Undicht', water: 'Wasserlauf', gutter: 'Dachrinne', penetration: 'Durchdringung',
-  gully: 'Gully', luefter: 'Lüfter', sekurant: 'Sekurant', kamin: 'Kamin', lichtkuppel: 'Lichtkuppel', dachausstieg: 'Dachausstieg', fenster: 'Fenster',
+  gully: 'Gully', luefter: 'Lüfter', sekurant: 'Sekurant', kamin: 'Kamin', lichtkuppel: 'Lichtkuppel', dachausstieg: 'Dachausstieg', velux: 'VELUX Fenster', gaube: 'Gaube', fenster: 'Fenster',
 };
 const LEGEND_ORDER = Object.keys(LEGEND_NAMES);
 function edgeLook(e) {
@@ -604,6 +606,7 @@ export function paintDoc(ctx, doc, w, h, selected) {
     ctx.setLineDash([]);
   }
   if (!doc.skipFaces) for (const f of evaluateFaces(doc)) {
+    if (!f.text) continue;
     ctx.font = `700 ${Math.max(15, w / 38)}px sans-serif`;
     ctx.textAlign = 'center';
     const tw = ctx.measureText(f.text).width + 16;
@@ -1329,6 +1332,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     }
     ctx2.textAlign = 'center';
     if (!d.skipFaces) for (const f of evaluateFaces(d)) {
+      if (!f.text) continue;
       ctx2.font = `700 ${16 * z}px sans-serif`;
       const tw = ctx2.measureText(f.text).width + 16 * z;
       ctx2.fillStyle = 'rgba(255,255,255,.94)';

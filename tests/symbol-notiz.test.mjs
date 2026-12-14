@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyDoc, addLine, setMeasure, snapSymbolPoint, layoutMeasureLabels, outwardNormals, pointInFace, nodeById } from '../js/plan.js';
+import { emptyDoc, addLine, setMeasure, snapSymbolPoint, layoutMeasureLabels, outwardNormals, pointInFace, nodeById, addShape } from '../js/plan.js';
 import { SYMBOL_MIN, SYMBOL_MIN_TINY, SYMBOL_LEGACY, clampSymbolSize, symbolSizeMin, labeledMarkFont } from '../js/draw.js';
 import { noteStamp } from '../js/util.js';
 
@@ -39,6 +39,14 @@ test('K und LK bleiben im Verhältnis zur kleinsten Fläche lesbar', () => {
   assert.ok(lk > 6);
   assert.ok(da > 6);
   assert.equal(symbolSizeMin('dachausstieg'), SYMBOL_MIN);
+  assert.equal(symbolSizeMin('velux'), SYMBOL_MIN);
+  assert.equal(symbolSizeMin('gaube'), SYMBOL_MIN);
+  assert.equal(labeledMarkFont(side, 'V'), k);
+  assert.equal(labeledMarkFont(side, 'G'), k);
+  let doc = addShape(emptyDoc(), { kind: 'velux', x: 0.3, y: 0.3, d: 0.035, text: 'VELUX Fenster', symbol: true });
+  doc = addShape(doc, { kind: 'gaube', x: 0.6, y: 0.3, d: 0.035, text: 'Gaube', symbol: true });
+  assert.deepEqual(doc.shapes.map((s) => s.kind), ['velux', 'gaube']);
+  assert.deepEqual(doc.shapes.map((s) => s.text), ['VELUX Fenster', 'Gaube']);
 });
 
 test('ein Symbol neben einer Linie springt ohne Einrasten nicht auf die Linie', () => {

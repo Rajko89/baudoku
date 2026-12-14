@@ -123,7 +123,7 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
       if (sh.nord) txt('Norden ist oben.', 8.5, 'italic', GREY);
       if (!drawn.skipFaces) for (const cyc of findCycles(drawn)) {
         const ev = evaluateCycle(drawn, cyc.nodes);
-        ev.steps.forEach((line) => txt(line, 10));
+        ev.steps.forEach((line) => { if (line && line !== 'Maße fehlen') txt(line, 10); });
       }
     }
   }

@@ -186,7 +186,7 @@ test('zwei Flächen und fehlendes Maß in den Vorschlägen', () => {
   const faces = evaluateFaces(d);
   assert.equal(faces.length, 2);
   assert.ok(faces.some((f) => f.ok && Math.abs(f.ev.area - 6) < 0.05));
-  assert.ok(faces.some((f) => !f.ok && /Maße fehlen|fehlt/.test(f.text + f.ev.steps.join(' '))));
+  assert.ok(faces.some((f) => !f.ok && f.text !== 'Maße fehlen' && /fehlt|nicht festgelegt/.test(f.ev.steps.join(' '))));
   const prop = sketchProposals(d);
   assert.ok(prop.sides.some((s) => s.bez === 'Seite A' && s.take && s.value === 2));
   assert.ok(prop.sides.some((s) => s.missing && !s.take));

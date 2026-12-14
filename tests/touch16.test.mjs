@@ -147,7 +147,7 @@ try {
 
     await sheet('Rechteck');
     await poly(box, '#draw-line');
-    await page.waitForFunction(() => window.__baudoku.draw.rights() >= 4 && (window.__baudoku.draw.faces()[0]?.text || '').includes('Maße fehlen'));
+    await page.waitForFunction(() => window.__baudoku.draw.rights() >= 4 && window.__baudoku.draw.faces().length >= 1 && !String(window.__baudoku.draw.faces()[0]?.text || '').includes('Maße fehlen'));
     await shot('baudoku-masse-fehlen.png');
     await measure(0.48, 0.28, '8,50');
     await measure(0.75, 0.45, '4,20');

@@ -712,7 +712,7 @@ export function addShape(doc, shape) {
   const d = clone(doc);
   d.shapes = d.shapes || [];
   const id = nid(d, 'h');
-  const extra = ['damage', 'leak', 'water', 'gutter', 'penetration', 'mark', 'gully', 'luefter', 'sekurant', 'kamin', 'lichtkuppel', 'dachausstieg', 'fenster'].includes(shape.kind);
+  const extra = ['damage', 'leak', 'water', 'gutter', 'penetration', 'mark', 'gully', 'luefter', 'sekurant', 'kamin', 'lichtkuppel', 'dachausstieg', 'velux', 'gaube', 'fenster'].includes(shape.kind);
   const kind = extra ? shape.kind : shape.kind === 'circle' ? 'circle' : shape.kind === 'arrow' ? 'arrow' : 'rect';
   const row = { id, kind, x: shape.x, y: shape.y, color: shape.color || '#111111', dash: !!shape.dash };
   if (kind === 'arrow') {
@@ -1427,7 +1427,7 @@ export function evaluateFaces(doc) {
     if (!pointIn(poly, x, y)) { x = pole.x; y = pole.y; }
     const free = edges.some((e) => e.free);
     const ev = free ? fail(['Freie Linie – keine Berechnung']) : evaluateCycle(calc, cyc.nodes);
-    let text = 'Maße fehlen';
+    let text = '';
     if (free) text = 'Freie Linie – keine Berechnung';
     else if (ev.contradictions?.length) text = 'Widerspruch';
     else if (ev.ok) text = `${fmtNum(ev.area)} m²`;
