@@ -10,10 +10,11 @@ import { exportZip, importFile } from './backup.js';
 import { resyncProjectSketches } from './sketch.js';
 import { mountDraw, paintDoc, paintAttribution } from './draw.js';
 import { sketchProposals, importLegacyStrokes, importLegacySketch, legacyStrokes, cloneSketchDoc, partSummary } from './plan.js';
+import { skizzeAusPdf } from './pdf-skizze.js';
 import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, luftbildAusschnitt, luftbildUmPunkt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, ohneQuellenhinweis, geokodiere, landAus, utmAusWgs, gebaeudeUmPunkt, hinweisKeinDienst, hinweisNurLuft, hinweisNurUmriss } from './kataster.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.9.3';
+const APP_VERSION = 'baudoku-v1.9.4';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -399,15 +400,23 @@ async function viewProject(pid, tab, q) {
   if (tab === 'sketches') {
     T.innerHTML = `<h2 class="sec" style="text-transform:none;color:inherit;font-size:1.25rem">Skizze</h2>
       <div class="grid2"><button class="btn primary" id="newSheet">Leeres Blatt</button><button class="btn" id="copySketch">Skizze übernehmen</button></div>
+      <button class="btn block" id="pdfSketch" style="margin-top:8px">Skizze aus PDF</button>
       <button class="btn block" id="kataster" style="margin-top:8px">Grundriss aus Kataster</button>
       <button class="btn block" id="editPhotos" style="margin-top:8px">Foto bearbeiten</button>
       <div id="copyBox"></div>
       <p class="small">Freie Skizze (leeres Blatt) und Zeichnen auf einem Foto nutzen denselben Editor. Eine übernommene Skizze ist eine eigene Kopie.</p>
-      <div id="sheetList" style="margin-top:10px">${sheets.map(s => `<div class="card" style="display:flex;align-items:center;gap:8px"><div class="meta" style="flex:1" data-nav="#/sheet/${s.id}"><div class="t">${esc(s.title || 'Freie Skizze')}</div><div class="small">${(s.strokes || []).length} Striche</div></div><button type="button" class="btn danger del" data-del-sheet="${s.id}">Löschen</button></div>`).join('') || '<p class="small">Noch kein leeres Blatt.</p>'}
+      <div id="sheetList" style="margin-top:10px">${sheets.map(s => `<div class="card" style="display:flex;align-items:center;gap:8px"><div class="meta" style="flex:1" data-nav="#/sheet/${s.id}"><div class="t">${esc(s.title || 'Freie Skizze')}</div><div class="small">${(s.doc?.edges || []).length ? `${s.doc.edges.length} Linien` : `${(s.strokes || []).length} Striche`}</div></div><button type="button" class="btn danger del" data-del-sheet="${s.id}">Löschen</button></div>`).join('') || '<p class="small">Noch kein leeres Blatt.</p>'}
       <h3 class="sec">Flächenskizze</h3>
       <div id="skList">${sketches.map(s => `<div class="card" data-nav="#/sketch/${s.id}"><div class="meta"><div class="t">${esc(s.title || 'Flächenskizze')}</div><div class="small">${(s.faces || []).length} Flächen · ${(s.edges || []).length} Kanten</div></div></div>`).join('') || '<p class="small">Keine ältere Flächenskizze.</p>'}</div>`;
     $('#editPhotos').onclick = () => go(`#/p/${pid}?tab=photos`);
     $('#newSheet').onclick = () => newSheet(pid);
+    $('#pdfSketch').onclick = () => $('#in-pdf').click();
+    const pdfInput = $('#in-pdf');
+    pdfInput.onchange = async () => {
+      const file = pdfInput.files && pdfInput.files[0];
+      pdfInput.value = '';
+      if (file) await importPdfSketch(pid, file);
+    };
     $('#kataster').onclick = () => go(`#/kataster/${pid}`);
     $('#copySketch').onclick = () => copySketchFlow(pid);
   }
@@ -893,6 +902,42 @@ async function speichereLuftbild(pid, project, ring, adresse, umriss, land, punk
   const caption = zeilen.join('\n');
   const rec = { id: uid(), projectId: pid, created: Date.now(), time, timeKind: flug ? 'exif' : 'import', lat: null, lon: null, acc: null, address: adresse, source: 'dop', caption, original, stamped: r.stamped, thumb: r.thumb, width: r.width, height: r.height, measure: emptyMeasure() };
   await db.put('photos', rec);
+}
+async function importPdfSketch(pid, file) {
+  let res;
+  try { res = await skizzeAusPdf(await file.arrayBuffer()); }
+  catch { toast('Die PDF konnte nicht gelesen werden.'); return; }
+  if (!res?.ok) {
+    if (res?.image) {
+      const ja = await confirmDlg('Keine Vektorzeichnung', `${res.message} Die Seite kann als Foto abgelegt werden, damit du darüber nachzeichnen kannst.`, 'Als Foto ablegen', 'primary');
+      if (ja) await pdfAlsFoto(pid, res.image);
+      return;
+    }
+    toast(res?.message || 'Die PDF konnte nicht gelesen werden.');
+    return;
+  }
+  const all = await db.byProject('sheets', pid);
+  const sheet = {
+    id: uid(), projectId: pid, created: Date.now(), updated: Date.now(),
+    title: (res.title || '').trim() || `Importierte Skizze ${all.length + 1}`,
+    width: 1400, height: 1400, strokes: [], doc: res.doc,
+  };
+  await db.put('sheets', sheet);
+  await touchProject(pid);
+  toast(res.hinweis || 'Skizze übernommen');
+  go(`#/sheet/${sheet.id}`);
+}
+async function pdfAlsFoto(pid, bytes) {
+  const blob = new Blob([bytes], { type: 'image/jpeg' });
+  let width = 0, height = 0;
+  try { const img = await loadImg(blob); width = img.naturalWidth; height = img.naturalHeight; } catch { /* Maße bleiben leer */ }
+  const rec = {
+    id: uid(), projectId: pid, created: Date.now(), time: Date.now(), timeKind: 'import', source: 'sketch',
+    caption: 'PDF-Hintergrund', original: blob, stamped: blob, thumb: blob, width, height, measure: emptyMeasure(),
+  };
+  await db.put('photos', rec);
+  await touchProject(pid);
+  go(`#/draw/${rec.id}`);
 }
 async function newSheet(pid) {
   const r = await modal({ title: 'Freie Skizze', html: '<p>Leeres Blatt zum Zeichnen. Der Titel ist freiwillig.</p>', fields: [{ name: 'title', label: 'Titel (optional)', placeholder: 'Freie Skizze' }], buttons: [{ label: 'Abbrechen', value: null }, { label: 'Blatt anlegen', value: 'ok', cls: 'primary' }] });

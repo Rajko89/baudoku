@@ -1,7 +1,7 @@
 // Service Worker: App-Shell offline verfügbar (Cache-first), Daten liegen in IndexedDB.
 // Alle URLs werden relativ zum Skript aufgelöst, damit die App unter einem Unterpfad
 // (z. B. https://rajko89.github.io/baudoku/) funktioniert.
-const VERSION = 'baudoku-v1.9.3';
+const VERSION = 'baudoku-v1.9.4';
 const ASSET_PATHS = [
   './',
   './index.html',
@@ -21,6 +21,7 @@ const ASSET_PATHS = [
   './js/draw.js',
   './js/plan.js',
   './js/kataster.js',
+  './js/pdf-skizze.js',
   './vendor/jspdf.umd.min.js',
   './vendor/jszip.min.js',
   './icons/icon-192.png',
