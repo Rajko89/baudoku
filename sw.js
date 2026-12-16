@@ -1,8 +1,8 @@
 // Service Worker: App-Shell offline verfügbar (Cache-first), Daten liegen in IndexedDB.
 // Alle URLs werden relativ zum Skript aufgelöst, damit die App unter einem Unterpfad
 // (z. B. https://rajko89.github.io/baudoku/) funktioniert.
-// v1.9.7: Dachvorlagen mit exakten Grundflächen und lesbarer Beschriftung.
-const VERSION = 'baudoku-v1.9.7';
+// v1.9.8: Projekte lassen sich archivieren und wiederherstellen.
+const VERSION = 'baudoku-v1.9.8';
 const ASSET_PATHS = [
   './',
   './index.html',
@@ -25,6 +25,7 @@ const ASSET_PATHS = [
   './js/pdf-skizze.js',
   './js/gebaeude.js',
   './js/dachformen.js',
+  './js/archiv.js',
   './vendor/jspdf.umd.min.js',
   './vendor/jszip.min.js',
   './icons/icon-192.png',

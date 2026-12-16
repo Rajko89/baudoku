@@ -14,9 +14,10 @@ import { skizzeAusPdf } from './pdf-skizze.js';
 import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, luftbildAusschnitt, luftbildUmPunkt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, ohneQuellenhinweis, geokodiere, landAus, utmAusWgs, gebaeudeUmPunkt, hinweisKeinDienst, hinweisNurLuft, hinweisNurUmriss } from './kataster.js';
 import { gebaeudeAus, GEBAEUDE_FELDER } from './gebaeude.js';
 import { DACHFORMEN, dachVorschau, dachZeichnung, dachform } from './dachformen.js';
+import { sichtbareProjekte, istArchiv } from './archiv.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.9.7';
+const APP_VERSION = 'baudoku-v1.9.8';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -41,6 +42,7 @@ async function route() {
   const { parts, q } = parseHash();
   try {
     if (!parts.length) return await viewList();
+    if (parts[0] === 'archiv') return await viewArchiv();
     if (parts[0] === 'new') return await viewEditProject(null);
     if (parts[0] === 'settings') return await viewSettings();
     if (parts[0] === 'p' && parts[2] === 'edit') return await viewEditProject(parts[1]);
@@ -62,6 +64,10 @@ let fotoAuswahl = false;
 APP.addEventListener('click', e => {
   const del = e.target.closest('[data-del-project]');
   if (del) { e.preventDefault(); e.stopPropagation(); deleteProjectFlow(del.dataset.delProject); return; }
+  const menu = e.target.closest('[data-projekt-menu]');
+  if (menu) { e.preventDefault(); e.stopPropagation(); projektMenu(menu.dataset.projektMenu); return; }
+  const zurueck = e.target.closest('[data-wiederherstellen]');
+  if (zurueck) { e.preventDefault(); e.stopPropagation(); projektArchiv(zurueck.dataset.wiederherstellen, false); return; }
   const draw = e.target.closest('[data-draw]');
   if (draw) { e.preventDefault(); e.stopPropagation(); go('#/draw/' + draw.dataset.draw); return; }
   const delSheet = e.target.closest('[data-del-sheet]');
@@ -70,26 +76,72 @@ APP.addEventListener('click', e => {
 });
 
 /* ---------- Projektliste ---------- */
+function projektKarte(p, c, cover, { wiederherstellen = false } = {}) {
+  const menu = wiederherstellen
+    ? `<button type="button" class="btn" data-wiederherstellen="${esc(p.id)}">Wiederherstellen</button>`
+    : `<button type="button" class="btn sm" data-projekt-menu="${esc(p.id)}" aria-label="Menü ${esc(p.name)}">⋯</button>`;
+  return `<div class="card" data-nav="#/p/${p.id}"><div class="th" style="${cover ? `background-image:url(${url(cover.thumb)})` : ''}">${cover ? '' : '🏠'}</div>
+        <div class="meta"><div class="t">${esc(p.name)}</div><div class="small">${esc([p.kunde, p.adresse].filter(Boolean).join(' · ') || '–')}</div>
+        <div class="small">${p.bvnr ? 'BV ' + esc(p.bvnr) + ' · ' : ''}${fmtDate(p.datum)} · 📷 ${c.p} · 📝 ${c.n}</div></div>
+        ${menu}
+        ${wiederherstellen ? '' : `<button type="button" class="btn danger del" data-del-project="${esc(p.id)}" aria-label="Projekt ${esc(p.name)} löschen">Löschen</button>`}</div>`;
+}
 async function viewList() {
   const projects = (await db.all('projects')).sort((a, b) => (b.updated || 0) - (a.updated || 0));
   const photos = await db.all('photos'); const notes = await db.all('notes');
-  const cnt = {}; photos.forEach(p => { (cnt[p.projectId] ||= { p: 0, n: 0, th: null, t: 0 }).p++; if (p.created > cnt[p.projectId].t) { cnt[p.projectId].t = p.created; cnt[p.projectId].th = p; } });
-  notes.forEach(n => (cnt[n.projectId] ||= { p: 0, n: 0 }).n++);
+  const cnt = projektZaehler(photos, notes);
+  const archivZahl = projects.filter(istArchiv).length;
   APP.innerHTML = header('Baudoku', { sub: 'Projekte · ' + APP_VERSION.replace('baudoku-', ''), right: `<button class="ib" data-nav="#/settings" aria-label="Einstellungen">⚙</button>` }) +
     `<main><div class="search"><input class="inp" id="q" type="search" placeholder="Projekt, Kunde, Adresse, BV-Nr. suchen" autocomplete="off"></div>
+    <button type="button" class="archiv-ordner" data-nav="#/archiv" id="archivOrdner"><span>Archiv</span><b>${archivZahl}</b></button>
     <div class="plist" id="plist"></div></main><button class="btn primary fab" data-nav="#/new">＋ Neues Projekt</button>`;
   const render = () => {
-    const q = $('#q').value.trim().toLowerCase();
-    const list = projects.filter(p => !q || [p.name, p.kunde, p.adresse, p.bvnr, p.notiz].join(' ').toLowerCase().includes(q));
+    const q = $('#q').value.trim();
+    const list = sichtbareProjekte(projects, { archiv: false, suche: q });
     $('#plist').innerHTML = list.length ? list.map(p => {
       const c = cnt[p.id] || { p: 0, n: 0 }; const cover = photos.find(x => x.id === p.coverPhotoId) || c.th;
-      return `<div class="card" data-nav="#/p/${p.id}"><div class="th" style="${cover ? `background-image:url(${url(cover.thumb)})` : ''}">${cover ? '' : '🏠'}</div>
-        <div class="meta"><div class="t">${esc(p.name)}</div><div class="small">${esc([p.kunde, p.adresse].filter(Boolean).join(' · ') || '–')}</div>
-        <div class="small">${p.bvnr ? 'BV ' + esc(p.bvnr) + ' · ' : ''}${fmtDate(p.datum)} · 📷 ${c.p} · 📝 ${c.n}</div></div>
-        <button type="button" class="btn danger del" data-del-project="${esc(p.id)}" aria-label="Projekt ${esc(p.name)} löschen">Löschen</button></div>`;
-    }).join('') : `<div class="empty">${projects.length ? 'Keine Treffer.' : 'Noch keine Projekte.<br>Tippe auf „Neues Projekt“.'}</div>`;
+      return projektKarte(p, c, cover);
+    }).join('') : `<div class="empty">${sichtbareProjekte(projects, { archiv: false }).length ? 'Keine Treffer.' : 'Noch keine Projekte.<br>Tippe auf „Neues Projekt“.'}</div>`;
   };
   $('#q').addEventListener('input', render); render();
+}
+async function viewArchiv() {
+  const projects = (await db.all('projects')).sort((a, b) => (b.archiviert || b.updated || 0) - (a.archiviert || a.updated || 0));
+  const photos = await db.all('photos'); const notes = await db.all('notes');
+  const cnt = projektZaehler(photos, notes);
+  APP.innerHTML = header('Archiv', { back: '#/' }) +
+    `<main><div class="search"><input class="inp" id="q" type="search" placeholder="Im Archiv suchen" autocomplete="off"></div>
+    <div class="plist" id="plist"></div></main>`;
+  const render = () => {
+    const q = $('#q').value.trim();
+    const list = sichtbareProjekte(projects, { archiv: true, suche: q });
+    $('#plist').innerHTML = list.length ? list.map(p => {
+      const c = cnt[p.id] || { p: 0, n: 0 }; const cover = photos.find(x => x.id === p.coverPhotoId) || c.th;
+      return projektKarte(p, c, cover, { wiederherstellen: true });
+    }).join('') : `<div class="empty">${sichtbareProjekte(projects, { archiv: true }).length ? 'Keine Treffer.' : 'Keine archivierten Projekte.'}</div>`;
+  };
+  $('#q').addEventListener('input', render); render();
+}
+function projektZaehler(photos, notes) {
+  const cnt = {};
+  photos.forEach(p => { (cnt[p.projectId] ||= { p: 0, n: 0, th: null, t: 0 }).p++; if (p.created > cnt[p.projectId].t) { cnt[p.projectId].t = p.created; cnt[p.projectId].th = p; } });
+  notes.forEach(n => (cnt[n.projectId] ||= { p: 0, n: 0 }).n++);
+  return cnt;
+}
+async function projektMenu(id) {
+  const p = await db.get('projects', id); if (!p) return;
+  const wahl = await modal({ title: p.name, stack: true, buttons: [{ label: 'Archivieren', value: 'archiv', cls: 'primary' }, { label: 'Abbrechen', value: null }] });
+  if (wahl !== 'archiv') return;
+  await projektArchiv(id, true);
+}
+async function projektArchiv(id, archiv) {
+  const p = await db.get('projects', id); if (!p) return;
+  p.archiv = archiv;
+  if (archiv) p.archiviert = Date.now();
+  else delete p.archiviert;
+  await db.put('projects', p);
+  toast(archiv ? 'Ins Archiv gelegt' : 'Wiederhergestellt');
+  route();
 }
 
 /* ---------- Projekt anlegen / bearbeiten ---------- */
@@ -249,7 +301,7 @@ async function viewProject(pid, tab, q) {
   const no = new Map(photos.map((x, i) => [x.id, i + 1]));
   const drawnPhotos = photos.filter((p) => p.markup?.doc || (p.markup?.strokes || []).length).length;
   const tabs = [['photos', '📷', 'Fotos', photos.length], ['notes', '📝', 'Notizen', notes.length], ['aufmass', '📐', 'Aufmaß', am.length], ['sketches', '✏️', 'Skizze', drawnPhotos + sheets.length + sketches.length], ['export', '📄', 'Export', '']];
-  APP.innerHTML = header(p.name, { back: '#/', sub: [p.kunde, p.adresse].filter(Boolean).join(' · ') || (p.bvnr ? 'BV ' + p.bvnr : ''), right: `<button class="ib" data-nav="#/p/${pid}/edit" aria-label="Bearbeiten">✎</button>` }) +
+  APP.innerHTML = header(p.name, { back: istArchiv(p) ? '#/archiv' : '#/', sub: [p.kunde, p.adresse].filter(Boolean).join(' · ') || (p.bvnr ? 'BV ' + p.bvnr : ''), right: `<button class="ib" data-nav="#/p/${pid}/edit" aria-label="Bearbeiten">✎</button>` }) +
     `<main id="tab"></main><nav class="tabs">${tabs.map(([k, i, l, c]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}"><span>${i}</span>${l}${c !== '' ? ` (${c})` : ''}</button>`).join('')}</nav>`;
   $$('.tabs button').forEach(b => b.onclick = () => history.replaceState(null, '', `#/p/${pid}?tab=${b.dataset.tab}`) || route());
   const T = $('#tab');

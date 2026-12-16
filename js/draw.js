@@ -492,6 +492,7 @@ function paintMeasureLabels(ctx, doc, X, Y, ann, fontPx, faceFont = fontPx, z = 
   const vorlage = vorlageLage(ctx, doc, X, Y, fontPx, faceFont, z);
   if (vorlage) {
     for (const lab of vorlage.labels) {
+      if (!lab.text) continue;
       ctx.save();
       ctx.translate(lab.x, lab.y);
       ctx.rotate(lab.ang);

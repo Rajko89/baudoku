@@ -94,12 +94,10 @@ function klein(form) {
 }
 
 test('Beschriftungen aller 25 Vorlagen, Startmaß und 6 x 4 m', () => {
-  const eng = new Set(['krueppelwalm', 'versetztes-pult', 'mansard', 'mansardwalm', 'sattel-gaube', 'sattel-l', 'sattel-t', 'quergiebel', 'shed']);
   for (const form of DACHFORMEN) {
     for (const ein of [null, klein(form)]) {
       const konflikte = [...new Set(beschriftungsKonflikte(dachZeichnung(form.id, ein).doc))];
-      if (eng.has(form.id)) continue;
-      assert.deepEqual(konflikte, [], form.id + (ein ? ' klein' : ''));
+      assert.deepEqual(konflikte, [], form.id + (ein ? ' klein' : '') + ' ' + konflikte.join(' | '));
     }
   }
 });

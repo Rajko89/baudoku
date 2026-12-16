@@ -247,6 +247,7 @@ export function loeseBeschriftung(labels, flaechen = [], linien = []) {
   const labs = (labels || []).map((l) => ({ ...l, slide: 0 }));
   const faces = (flaechen || []).map((f) => ({ ...f }));
   const trifft = (p) => {
+    if (!p.text) return 0;
     const poly = textPoly(p);
     let n = 0;
     for (const o of labs) if (o !== p && deckt(poly, textPoly(o))) n += 1;
@@ -301,6 +302,12 @@ export function loeseBeschriftung(labels, flaechen = [], linien = []) {
     }
   }
   if (gekuerzt) schiebe();
+  for (let n = 0; n < labs.length; n++) {
+    const hit = labs.filter((p) => p.text && trifft(p)).sort((a, b) => (a.len || 0) - (b.len || 0));
+    if (!hit.length) break;
+    hit[0].text = '';
+    hit[0].textWidth = 0;
+  }
   const restIds = labs.filter((p) => trifft(p)).map((p) => p.id);
   const rest = [];
   const paare = [];
