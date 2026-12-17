@@ -24,11 +24,8 @@ export function fmtDate(ts) {
 }
 export function fmtTime(ts, sec = false) { const d = new Date(ts); return `${p2(d.getHours())}:${p2(d.getMinutes())}${sec ? ':' + p2(d.getSeconds()) : ''}`; }
 export function fmtDateTime(ts, sec = false) { return `${fmtDate(ts)} ${fmtTime(ts, sec)}`; }
-export function noteStamp(created, updated) {
-  const date = fmtDate(created);
-  if (!date) return '';
-  if (updated && updated - created > 60000) return `${date} · bearb. ${fmtDate(updated)}`;
-  return date;
+export function noteStamp(created) {
+  return fmtDate(created);
 }
 export function isoDate(ts = Date.now()) { const d = new Date(ts); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; }
 export function fmtCoord(lat, lon, d = 5) {

@@ -1,8 +1,8 @@
 // Service Worker: App-Shell offline verfügbar (Cache-first), Daten liegen in IndexedDB.
 // Alle URLs werden relativ zum Skript aufgelöst, damit die App unter einem Unterpfad
 // (z. B. https://rajko89.github.io/baudoku/) funktioniert.
-// v1.9.8: Projekte lassen sich archivieren und wiederherstellen.
-const VERSION = 'baudoku-v1.9.8';
+// v1.9.9: Notizen zeigen kein Änderungsdatum mehr.
+const VERSION = 'baudoku-v1.9.9';
 const ASSET_PATHS = [
   './',
   './index.html',

@@ -108,7 +108,7 @@ try {
     const stamp = await page.locator('#nlist .note .small b').first().innerText();
     assert.match(stamp, /03\.|0\d\.12\.2026/);
     assert.equal(/\d{2}:\d{2}/.test(stamp), false, stamp);
-    assert.match(stamp, /bearb\./);
+    assert.equal(/bearb\./.test(stamp), false, stamp);
     if (tag === '390') await page.screenshot({ path: join(art, 'baudoku-notizen-390.png') });
     await page.close();
   }

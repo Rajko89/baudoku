@@ -17,7 +17,7 @@ import { DACHFORMEN, dachVorschau, dachZeichnung, dachform } from './dachformen.
 import { sichtbareProjekte, istArchiv } from './archiv.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.9.8';
+const APP_VERSION = 'baudoku-v1.9.9';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {

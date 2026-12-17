@@ -123,9 +123,9 @@ test('Notizen zeigen nur das Datum, die Zeitstempel bleiben erhalten', () => {
   const created = new Date(2026, 11, 3, 11, 19).getTime();
   const updated = new Date(2026, 11, 3, 11, 21).getTime();
   const note = { created, updated, text: 'Attika prüfen' };
-  assert.equal(noteStamp(note.created, note.updated), '03.12.2026 · bearb. 03.12.2026');
+  assert.equal(noteStamp(note.created, note.updated), '03.12.2026');
   assert.equal(noteStamp(note.created, note.created), '03.12.2026');
   assert.equal(note.created, created);
   assert.equal(note.updated, updated);
-  assert.equal(/\d{2}:\d{2}/.test(noteStamp(note.created, note.updated)), false);
+  assert.equal(/bearb\./.test(noteStamp(note.created, note.updated)), false);
 });
