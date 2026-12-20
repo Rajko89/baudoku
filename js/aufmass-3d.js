@@ -1,0 +1,436 @@
+// Leichtes 3D-Gebäudemodell ohne externe Bibliothek. Canvas, offline nutzbar.
+import { ergaenzeAufmass, aufmassForm } from './aufmass-blatt.js';
+
+const r2 = (n) => Math.round(n * 100) / 100;
+
+function v(x, y, z) { return { x, y, z }; }
+function sub(a, b) { return v(a.x - b.x, a.y - b.y, a.z - b.z); }
+function cross(a, b) { return v(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+function dot(a, b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+function len(a) { return Math.hypot(a.x, a.y, a.z) || 1; }
+function norm(a) { const l = len(a); return v(a.x / l, a.y / l, a.z / l); }
+
+function face(pts, art) {
+  const n = pts.length >= 3 ? norm(cross(sub(pts[1], pts[0]), sub(pts[2], pts[0]))) : v(0, 0, 1);
+  return { pts, art, n };
+}
+
+function wand(a, b, h) {
+  return face([v(a[0], a[1], 0), v(b[0], b[1], 0), v(b[0], b[1], h), v(a[0], a[1], h)], 'wand');
+}
+
+function kante(a, b, art) {
+  return { a, b, art };
+}
+
+function rechteckWaende(L, B, H) {
+  return [
+    wand([0, 0], [L, 0], H),
+    wand([L, 0], [L, B], H),
+    wand([L, B], [0, B], H),
+    wand([0, B], [0, 0], H),
+  ];
+}
+
+function lUmriss(L, B, S, T) {
+  return [[0, 0], [S, 0], [S, B - T], [L, B - T], [L, B], [0, B]];
+}
+
+function lWaende(L, B, S, T, H) {
+  const p = lUmriss(L, B, S, T);
+  return p.map((a, i) => wand(a, p[(i + 1) % p.length], H));
+}
+
+function sattelDach(L, B, H, rise, U) {
+  const zT = H - (U ? rise * (U / (B / 2 || 1)) * 0.15 : 0);
+  const y0 = -U, y1 = B + U, x0 = -U, x1 = L + U;
+  const firstZ = H + rise;
+  const links = [
+    face([v(x0, y0, zT), v(x1, y0, zT), v(x1, B / 2, firstZ), v(x0, B / 2, firstZ)], 'dach'),
+    face([v(x0, y1, zT), v(x0, B / 2, firstZ), v(x1, B / 2, firstZ), v(x1, y1, zT)], 'dach'),
+  ];
+  const giebel = [
+    face([v(0, 0, H), v(0, B, H), v(0, B / 2, firstZ)], 'giebel'),
+    face([v(L, 0, H), v(L, B / 2, firstZ), v(L, B, H)], 'giebel'),
+  ];
+  const kanten = [
+    kante(v(x0, B / 2, firstZ), v(x1, B / 2, firstZ), 'first'),
+    kante(v(x0, y0, zT), v(x1, y0, zT), 'traufe'),
+    kante(v(x0, y1, zT), v(x1, y1, zT), 'traufe'),
+  ];
+  return { faces: [...links, ...giebel], kanten, firstZ };
+}
+
+function pultDach(L, B, H, rise, U) {
+  const zT = H;
+  const zF = H + rise;
+  const x0 = -U, x1 = L + U, y0 = -U, y1 = B + U;
+  const dach = face([v(x0, y1, zT), v(x1, y1, zT), v(x1, y0, zF), v(x0, y0, zF)], 'dach');
+  const giebelL = face([v(0, 0, H), v(0, B, H), v(0, 0, zF)], 'giebel');
+  const giebelR = face([v(L, 0, H), v(L, 0, zF), v(L, B, H)], 'giebel');
+  const hoch = face([v(0, 0, H), v(L, 0, H), v(L, 0, zF), v(0, 0, zF)], 'wand');
+  return {
+    faces: [dach, giebelL, giebelR, hoch],
+    kanten: [
+      kante(v(x0, y0, zF), v(x1, y0, zF), 'first'),
+      kante(v(x0, y1, zT), v(x1, y1, zT), 'traufe'),
+    ],
+    firstZ: zF,
+  };
+}
+
+function walmDach(L, B, first, H, rise, U) {
+  const F = Math.min(L - 0.2, Math.max(0.2, first));
+  const s = (L - F) / 2;
+  const zT = H, zF = H + rise;
+  const x0 = -U, x1 = L + U, y0 = -U, y1 = B + U;
+  const rl = v(s, B / 2, zF), rr = v(L - s, B / 2, zF);
+  const faces = [
+    face([v(x0, y0, zT), v(x1, y0, zT), rr, rl], 'dach'),
+    face([v(x1, y1, zT), v(x0, y1, zT), rl, rr], 'dach'),
+    face([v(x0, y0, zT), rl, v(x0, y1, zT)], 'dach'),
+    face([v(x1, y0, zT), v(x1, y1, zT), rr], 'dach'),
+  ];
+  const kanten = [
+    kante(rl, rr, 'first'),
+    kante(v(x0, y0, zT), rl, 'grat'),
+    kante(v(x0, y1, zT), rl, 'grat'),
+    kante(v(x1, y0, zT), rr, 'grat'),
+    kante(v(x1, y1, zT), rr, 'grat'),
+  ];
+  return { faces, kanten, firstZ: zF };
+}
+
+function krueppelDach(L, B, walm, H, rise) {
+  const kw = Math.min(walm, B / 2 - 0.2, L / 2 - 0.2);
+  const zF = H + rise;
+  const zK = H + rise * (1 - kw / (B / 2 || 1));
+  const rl = v(kw, B / 2, zF), rr = v(L - kw, B / 2, zF);
+  const faces = [
+    face([v(0, 0, H), v(L, 0, H), rr, rl], 'dach'),
+    face([v(L, B, H), v(0, B, H), rl, rr], 'dach'),
+    face([v(0, B / 2 - kw, zK), rl, v(0, B / 2 + kw, zK)], 'dach'),
+    face([v(L, B / 2 - kw, zK), v(L, B / 2 + kw, zK), rr], 'dach'),
+    face([v(0, 0, H), v(0, B, H), v(0, B / 2 + kw, zK), v(0, B / 2 - kw, zK)], 'giebel'),
+    face([v(L, 0, H), v(L, B / 2 - kw, zK), v(L, B / 2 + kw, zK), v(L, B, H)], 'giebel'),
+  ];
+  return {
+    faces,
+    kanten: [
+      kante(rl, rr, 'first'),
+      kante(v(0, B / 2 - kw, zK), rl, 'grat'),
+      kante(v(0, B / 2 + kw, zK), rl, 'grat'),
+      kante(v(L, B / 2 - kw, zK), rr, 'grat'),
+      kante(v(L, B / 2 + kw, zK), rr, 'grat'),
+    ],
+    firstZ: zF,
+  };
+}
+
+function mansardDach(L, B, knick, H, neigung) {
+  const K = Math.min(knick, B / 2 - 0.3);
+  const unten = Math.max(neigung || 60, 40);
+  const oben = Math.max(18, Math.min(35, unten * 0.5));
+  const zK = H + K * Math.tan(unten * Math.PI / 180);
+  const zF = zK + (B / 2 - K) * Math.tan(oben * Math.PI / 180);
+  const faces = [
+    face([v(0, 0, H), v(L, 0, H), v(L, K, zK), v(0, K, zK)], 'dach'),
+    face([v(0, K, zK), v(L, K, zK), v(L, B / 2, zF), v(0, B / 2, zF)], 'dach'),
+    face([v(L, B, H), v(0, B, H), v(0, B - K, zK), v(L, B - K, zK)], 'dach'),
+    face([v(L, B - K, zK), v(0, B - K, zK), v(0, B / 2, zF), v(L, B / 2, zF)], 'dach'),
+    face([v(0, 0, H), v(0, B, H), v(0, B - K, zK), v(0, B / 2, zF), v(0, K, zK)], 'giebel'),
+    face([v(L, 0, H), v(L, K, zK), v(L, B / 2, zF), v(L, B - K, zK), v(L, B, H)], 'giebel'),
+  ];
+  return {
+    faces,
+    kanten: [
+      kante(v(0, B / 2, zF), v(L, B / 2, zF), 'first'),
+      kante(v(0, K, zK), v(L, K, zK), 'knick'),
+      kante(v(0, B - K, zK), v(L, B - K, zK), 'knick'),
+    ],
+    firstZ: zF,
+  };
+}
+
+function winkelDach(L, B, S, T, H, rise) {
+  const zF = H + rise;
+  const kreuzX = S / 2, kreuzY = B - T / 2;
+  const tH = T / 2, tV = S / 2;
+  let Vx, Vy;
+  if (tH <= tV) { Vx = S - tH; Vy = B - T / 2; }
+  else { Vx = S / 2; Vy = (B - T) + tV; }
+  const top = v(kreuzX, 0, zF);
+  const kreuz = v(kreuzX, kreuzY, zF);
+  const recht = v(L, kreuzY, zF);
+  const tal = v(Vx, Vy, H + rise * 0.15);
+  const faces = [
+    face([v(0, 0, H), v(S, 0, H), top], 'dach'),
+    face([v(0, 0, H), top, kreuz, v(0, B, H)], 'dach'),
+    face([v(0, B, H), kreuz, v(S, B, H)], 'dach'),
+    face([v(S, B, H), kreuz, recht, v(L, B, H)], 'dach'),
+    face([v(L, B, H), recht, v(L, B - T, H)], 'dach'),
+    face([v(L, B - T, H), recht, kreuz, tal, v(S, B - T, H)], 'dach'),
+    face([v(S, 0, H), v(S, B - T, H), tal, kreuz, top], 'dach'),
+    face([v(0, 0, H), v(0, B, H), v(0, B / 2, zF)], 'giebel'),
+    face([v(L, B - T, H), v(L, kreuzY, zF), v(L, B, H)], 'giebel'),
+  ];
+  return {
+    faces,
+    kanten: [
+      kante(top, kreuz, 'first'),
+      kante(kreuz, recht, 'first'),
+      kante(v(S, B - T, H), tal, 'kehle'),
+    ],
+    firstZ: zF,
+  };
+}
+
+function flachDach(umriss, H, U) {
+  const dick = 0.18;
+  const z = H + dick;
+  const faces = [face(umriss.map((p) => v(p[0], p[1], z)), 'dach')];
+  for (let i = 0; i < umriss.length; i++) {
+    const a = umriss[i], b = umriss[(i + 1) % umriss.length];
+    faces.push(face([v(a[0], a[1], H), v(b[0], b[1], H), v(b[0], b[1], z), v(a[0], a[1], z)], 'attika'));
+  }
+  if (U > 0) {
+    faces.push(face(umriss.map((p) => v(p[0], p[1], H + 0.02)), 'dach'));
+  }
+  return { faces, kanten: umriss.map((a, i) => kante(v(a[0], a[1], z), v(umriss[(i + 1) % umriss.length][0], umriss[(i + 1) % umriss.length][1], z), 'attika')), firstZ: z };
+}
+
+export function baueModell(formId, eingabe = {}, manuell = []) {
+  const form = aufmassForm(formId);
+  if (!form) return null;
+  const stand = ergaenzeAufmass(formId, eingabe, manuell);
+  const w = stand.werte;
+  const L = w.trauflaenge, B = w.breite, H = w.traufhoehe;
+  const rise = Math.max(0, (w.firsthoehe || H) - H);
+  const U = w.ueberstand || 0;
+  let faces = [];
+  let kanten = [];
+  let firstZ = w.firsthoehe || H;
+  if (formId === 'flach-rechteck') {
+    faces = rechteckWaende(L, B, H);
+    const dach = flachDach([[0, 0], [L, 0], [L, B], [0, B]], H, U);
+    faces.push(...dach.faces); kanten = dach.kanten; firstZ = dach.firstZ;
+  } else if (formId === 'flach-l') {
+    const S = w.schenkel, T = w.steg;
+    faces = lWaende(L, B, S, T, H);
+    const dach = flachDach(lUmriss(L, B, S, T), H, U);
+    faces.push(...dach.faces); kanten = dach.kanten; firstZ = dach.firstZ;
+  } else if (formId === 'winkeldach') {
+    const S = w.schenkel, T = w.steg;
+    faces = lWaende(L, B, S, T, H);
+    const dach = winkelDach(L, B, S, T, H, rise);
+    faces.push(...dach.faces); kanten = dach.kanten; firstZ = dach.firstZ;
+  } else {
+    faces = rechteckWaende(L, B, H);
+    let dach;
+    if (formId === 'pultdach') dach = pultDach(L, B, H, rise, U);
+    else if (formId === 'walmdach') dach = walmDach(L, B, w.first, H, rise, U);
+    else if (formId === 'krueppelwalm') dach = krueppelDach(L, B, w.walm, H, rise);
+    else if (formId === 'mansard') dach = mansardDach(L, B, w.knick, H, w.neigung);
+    else dach = sattelDach(L, B, H, rise, U);
+    faces.push(...dach.faces); kanten = dach.kanten; firstZ = dach.firstZ;
+  }
+  const boden = formId === 'flach-l' || formId === 'winkeldach'
+    ? face(lUmriss(L, B, w.schenkel, w.steg).map((p) => v(p[0], p[1], 0)).reverse(), 'boden')
+    : face([v(0, 0, 0), v(0, B, 0), v(L, B, 0), v(L, 0, 0)], 'boden');
+  faces.unshift(boden);
+  const zs = faces.flatMap((f) => f.pts.map((p) => p.z));
+  const xs = faces.flatMap((f) => f.pts.map((p) => p.x));
+  const ys = faces.flatMap((f) => f.pts.map((p) => p.y));
+  return {
+    form: formId,
+    name: form.name,
+    faces,
+    kanten,
+    kennzahlen: stand.kennzahlen,
+    werte: stand.werte,
+    box: {
+      minX: Math.min(...xs), maxX: Math.max(...xs),
+      minY: Math.min(...ys), maxY: Math.max(...ys),
+      minZ: Math.min(...zs), maxZ: Math.max(...zs),
+    },
+    firstZ: r2(firstZ),
+    traufZ: r2(H),
+  };
+}
+
+function farbe(art, licht) {
+  const t = Math.max(0.28, Math.min(1, licht));
+  if (art === 'dach') return `rgb(${Math.round(168 * t)},${Math.round(72 * t)},${Math.round(48 * t)})`;
+  if (art === 'giebel') return `rgb(${Math.round(214 * t)},${Math.round(196 * t)},${Math.round(168 * t)})`;
+  if (art === 'attika') return `rgb(${Math.round(120 * t)},${Math.round(128 * t)},${Math.round(136 * t)})`;
+  if (art === 'boden') return `rgb(${Math.round(90 * t)},${Math.round(110 * t)},${Math.round(86 * t)})`;
+  return `rgb(${Math.round(226 * t)},${Math.round(214 * t)},${Math.round(196 * t)})`;
+}
+
+export function mount3d(canvas, modell) {
+  const ctx = canvas.getContext('2d');
+  const cam = { yaw: 0.7, pitch: 0.48, dist: 1, panX: 0, panY: 0 };
+  let live = modell;
+  let raf = 0;
+  const pointers = new Map();
+  let lastPinch = 0;
+  let lastMid = null;
+
+  function groesse() {
+    const r = canvas.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(1, Math.round(r.width * dpr));
+    const h = Math.max(1, Math.round(r.height * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    return { w, h, dpr };
+  }
+
+  function mitte() {
+    const b = live.box;
+    return v((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2);
+  }
+
+  function spannweite() {
+    const b = live.box;
+    return Math.max(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ, 4);
+  }
+
+  function kameraPunkt(p) {
+    const m = mitte();
+    let x = p.x - m.x, y = p.y - m.y, z = p.z - m.z;
+    const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+    const x1 = x * cy - y * sy, y1 = x * sy + y * cy;
+    const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+    const y2 = y1 * cp - z * sp, z2 = y1 * sp + z * cp;
+    return v(x1, y2, z2);
+  }
+
+  function proj(p, w, h) {
+    const q = kameraPunkt(p);
+    const scale = (Math.min(w, h) * 0.62) / (spannweite() * cam.dist);
+    return {
+      x: w / 2 + (q.x + cam.panX) * scale,
+      y: h / 2 - (q.z + cam.panY) * scale,
+      d: q.y,
+    };
+  }
+
+  function zeichnen() {
+    if (!live) return;
+    const { w, h } = groesse();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#d9e2ea';
+    ctx.fillRect(0, 0, w, h);
+    const licht = norm(v(0.45, -0.7, 0.85));
+    const flaechen = live.faces.map((f) => {
+      const pts = f.pts.map((p) => proj(p, w, h));
+      const depth = pts.reduce((s, p) => s + p.d, 0) / pts.length;
+      const n = kameraPunkt(v(f.n.x + mitte().x, f.n.y + mitte().y, f.n.z + mitte().z));
+      const nn = norm(v(n.x, n.y, n.z));
+      const hell = 0.35 + 0.65 * Math.max(0, nn.x * licht.x + nn.z * licht.z + (-nn.y) * 0.25);
+      return { pts, depth, art: f.art, hell };
+    }).sort((a, b) => b.depth - a.depth);
+    for (const f of flaechen) {
+      if (f.pts.length < 3) continue;
+      ctx.beginPath();
+      ctx.moveTo(f.pts[0].x, f.pts[0].y);
+      for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i].x, f.pts[i].y);
+      ctx.closePath();
+      ctx.fillStyle = farbe(f.art, f.hell);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(31,41,51,.35)';
+      ctx.lineWidth = Math.max(1, w / 700);
+      ctx.stroke();
+    }
+    ctx.lineWidth = Math.max(1.6, w / 420);
+    for (const k of live.kanten || []) {
+      const a = proj(k.a, w, h), b = proj(k.b, w, h);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.strokeStyle = k.art === 'first' || k.art === 'kehle' ? '#1c4f86' : '#1f2933';
+      ctx.stroke();
+    }
+  }
+
+  function loop() { zeichnen(); raf = 0; }
+  function anfordern() { if (!raf) raf = requestAnimationFrame(loop); }
+
+  function punkt(ev) {
+    const r = canvas.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+
+  function onDown(ev) {
+    canvas.setPointerCapture?.(ev.pointerId);
+    pointers.set(ev.pointerId, punkt(ev));
+    lastPinch = 0; lastMid = null;
+  }
+  function onMove(ev) {
+    if (!pointers.has(ev.pointerId)) return;
+    const jetzt = punkt(ev);
+    const vorher = pointers.get(ev.pointerId);
+    pointers.set(ev.pointerId, jetzt);
+    const alle = [...pointers.values()];
+    if (alle.length === 1) {
+      const dx = jetzt.x - vorher.x, dy = jetzt.y - vorher.y;
+      if (ev.shiftKey || ev.buttons === 2) {
+        cam.panX += dx * 0.01 * cam.dist;
+        cam.panY -= dy * 0.01 * cam.dist;
+      } else {
+        cam.yaw += dx * 0.01;
+        cam.pitch = Math.max(0.08, Math.min(1.35, cam.pitch + dy * 0.01));
+      }
+    } else if (alle.length >= 2) {
+      const a = alle[0], b = alle[1];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      if (lastPinch) {
+        cam.dist = Math.max(0.45, Math.min(3.2, cam.dist * (lastPinch / (dist || 1))));
+        if (lastMid) {
+          cam.panX += (mid.x - lastMid.x) * 0.01 * cam.dist;
+          cam.panY -= (mid.y - lastMid.y) * 0.01 * cam.dist;
+        }
+      }
+      lastPinch = dist;
+      lastMid = mid;
+    }
+    anfordern();
+  }
+  function onUp(ev) {
+    pointers.delete(ev.pointerId);
+    lastPinch = 0; lastMid = null;
+  }
+  function onWheel(ev) {
+    ev.preventDefault();
+    cam.dist = Math.max(0.45, Math.min(3.2, cam.dist * (ev.deltaY > 0 ? 1.08 : 0.92)));
+    anfordern();
+  }
+  function onContext(ev) { ev.preventDefault(); }
+
+  canvas.style.touchAction = 'none';
+  canvas.addEventListener('pointerdown', onDown);
+  canvas.addEventListener('pointermove', onMove);
+  canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onUp);
+  canvas.addEventListener('wheel', onWheel, { passive: false });
+  canvas.addEventListener('contextmenu', onContext);
+  const ro = new ResizeObserver(() => anfordern());
+  ro.observe(canvas);
+  anfordern();
+
+  return {
+    setModell(neu) { live = neu; anfordern(); },
+    kamera: () => ({ ...cam }),
+    destroy() {
+      ro.disconnect();
+      if (raf) cancelAnimationFrame(raf);
+      canvas.removeEventListener('pointerdown', onDown);
+      canvas.removeEventListener('pointermove', onMove);
+      canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointercancel', onUp);
+      canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('contextmenu', onContext);
+    },
+  };
+}

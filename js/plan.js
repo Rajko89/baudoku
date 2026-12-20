@@ -1178,6 +1178,13 @@ function regelEval(doc, edges, regel) {
       `Rechnung: (${fmtNum(b1)} m + ${fmtNum(b2)} m) / 2 x ${fmtNum(regel.hoehe)} m = ${fmtNum(area)} m²`,
     ], area, 'A = (a + c) / 2 x h');
   }
+  if (regel.art === 'plan') {
+    const area = +regel.area;
+    if (!(area > 0)) return fail(['Die Fläche wird nicht positiv.']);
+    return schritte('Grundfläche', [
+      `Rechnung: ${fmtNum(area)} m²`,
+    ], area, 'A aus der Draufsicht');
+  }
   if (regel.art === 'rechteck' || regel.art === 'abzug') {
     const breite = edges.find((e) => e.id === regel.breite);
     const b = edgeMeters(breite);

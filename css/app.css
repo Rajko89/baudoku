@@ -60,6 +60,15 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--accent)}
 .dach-karte svg{width:100%;height:78px}
 .dach-karte b{font-size:.92rem;line-height:1.2}
 .dach-gross svg{width:100%;height:220px}
+.auf-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.auf-tabs button{min-height:48px}
+.auf-tabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.auf-feld.auto input{background:#f4f7fb}
+.auf-kennz{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.auf-kennz div{background:#f4f7fb;border-radius:12px;padding:10px}
+.auf-kennz b{display:block;font-size:1.05rem}
+#auf3d{width:100%;height:min(62vh,520px);display:block;border-radius:14px;background:#d9e2ea;touch-action:none}
+.auf-3d-seite #auf3d{height:min(70vh,640px)}
 .geb-feld{margin-top:10px}
 .geb-feld .inp:placeholder-shown{background:#f6f7f8;border-style:dashed;border-color:#c5ced6}
 .geb-feld .inp::placeholder{color:#8b97a3}

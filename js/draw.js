@@ -851,7 +851,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <button type="button" id="draw-scale"><span>≡</span>Maßstab</button>
       <button type="button" id="draw-area"><span>▢</span>Fläche</button>
       <button type="button" id="draw-lock"><span>🔒</span>Fixieren</button>
-      ${doc.dachform ? '<button type="button" id="draw-dach"><span>⌂</span>Form anpassen</button>' : ''}
+      ${sheet?.aufmass ? '<button type="button" id="draw-aufmass"><span>▤</span>Aufmaß</button><button type="button" id="draw-3d"><span>▣</span>3D-Modell</button>' : (doc.dachform ? '<button type="button" id="draw-dach"><span>⌂</span>Form anpassen</button>' : '')}
       ${photo ? '<button type="button" id="draw-photo"><span>▣</span><b>Foto aus</b></button>' : ''}
       <button type="button" id="draw-fold" aria-expanded="true"><span>▾</span>Weniger</button>
     </div>
@@ -2691,6 +2691,10 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     msg = 'Geschlossene Fläche antippen. Nochmal antippen löst die Fixierung.';
     paint();
   };
+  const aufmassBtn = el.querySelector('#draw-aufmass');
+  if (aufmassBtn) aufmassBtn.onclick = () => { location.hash = `#/aufmass/${sheet.projectId}/${sheet.aufmass.form}?sheet=${sheet.id}`; };
+  const modellBtn = el.querySelector('#draw-3d');
+  if (modellBtn) modellBtn.onclick = () => { location.hash = `#/aufmass3d/${sheet.id}`; };
   const dachBtn = el.querySelector('#draw-dach');
   if (dachBtn) dachBtn.onclick = async () => {
     const form = dachform(doc.dachform?.id);

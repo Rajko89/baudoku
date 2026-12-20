@@ -14,10 +14,12 @@ import { skizzeAusPdf } from './pdf-skizze.js';
 import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, luftbildAusschnitt, luftbildUmPunkt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, ohneQuellenhinweis, geokodiere, landAus, utmAusWgs, gebaeudeUmPunkt, hinweisKeinDienst, hinweisNurLuft, hinweisNurUmriss } from './kataster.js';
 import { gebaeudeAus, GEBAEUDE_FELDER } from './gebaeude.js';
 import { DACHFORMEN, dachVorschau, dachZeichnung, dachform } from './dachformen.js';
+import { AUFMASS_FORMEN, aufmassForm, aufmassFelder, aufmassVorschau, ergaenzeAufmass, aufmassZeichnung, kennzahlenText, komma } from './aufmass-blatt.js';
+import { baueModell, mount3d } from './aufmass-3d.js';
 import { sichtbareProjekte, istArchiv } from './archiv.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.9.9';
+const APP_VERSION = 'baudoku-v1.10.0';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -55,6 +57,9 @@ async function route() {
     if (parts[0] === 'kataster') return await viewKataster(parts[1]);
     if (parts[0] === 'dachform' && parts[2]) return await viewDachformMass(parts[1], parts[2]);
     if (parts[0] === 'dachform') return await viewDachformen(parts[1]);
+    if (parts[0] === 'aufmass' && parts[2]) return await viewAufmassBlatt(parts[1], parts[2], q);
+    if (parts[0] === 'aufmass') return await viewAufmassFormen(parts[1]);
+    if (parts[0] === 'aufmass3d') return await viewAufmass3d(parts[1]);
     go('#/');
   } catch (e) { console.error(e); APP.innerHTML = `<main><div class="card">Fehler: ${esc(e.message)}</div><a class="btn" href="#/">Zur Übersicht</a></main>`; }
 }
@@ -500,17 +505,19 @@ async function viewProject(pid, tab, q) {
       <div class="grid2"><button class="btn primary" id="newSheet">Leeres Blatt</button><button class="btn" id="copySketch">Skizze übernehmen</button></div>
       <button class="btn block" id="pdfSketch" style="margin-top:8px">Skizze aus PDF</button>
       <button class="btn block" id="dachform" style="margin-top:8px">Vorlage nach Dachform</button>
+      <button class="btn block" id="aufmassSkizze" style="margin-top:8px">Skizze aus Aufmaß</button>
       <button class="btn block" id="kataster" style="margin-top:8px">Grundriss aus Kataster</button>
       <button class="btn block" id="editPhotos" style="margin-top:8px">Foto bearbeiten</button>
       <div id="copyBox"></div>
       <p class="small">Freie Skizze (leeres Blatt) und Zeichnen auf einem Foto nutzen denselben Editor. Eine übernommene Skizze ist eine eigene Kopie.</p>
-      <div id="sheetList" style="margin-top:10px">${sheets.map(s => `<div class="card" style="display:flex;align-items:center;gap:8px"><div class="meta" style="flex:1" data-nav="#/sheet/${s.id}"><div class="t">${esc(s.title || 'Freie Skizze')}</div><div class="small">${(s.doc?.edges || []).length ? `${s.doc.edges.length} Linien` : `${(s.strokes || []).length} Striche`}</div></div><button type="button" class="btn danger del" data-del-sheet="${s.id}">Löschen</button></div>`).join('') || '<p class="small">Noch kein leeres Blatt.</p>'}
+      <div id="sheetList" style="margin-top:10px">${sheets.map(s => `<div class="card" style="display:flex;align-items:center;gap:8px"><div class="meta" style="flex:1" data-nav="#/sheet/${s.id}"><div class="t">${esc(s.title || 'Freie Skizze')}</div><div class="small">${s.aufmass ? 'Aufmaß · ' : ''}${(s.doc?.edges || []).length ? `${s.doc.edges.length} Linien` : `${(s.strokes || []).length} Striche`}</div></div>${s.aufmass ? `<button type="button" class="btn sm" data-nav="#/aufmass3d/${s.id}">3D</button>` : ''}<button type="button" class="btn danger del" data-del-sheet="${s.id}">Löschen</button></div>`).join('') || '<p class="small">Noch kein leeres Blatt.</p>'}
       <h3 class="sec">Flächenskizze</h3>
       <div id="skList">${sketches.map(s => `<div class="card" data-nav="#/sketch/${s.id}"><div class="meta"><div class="t">${esc(s.title || 'Flächenskizze')}</div><div class="small">${(s.faces || []).length} Flächen · ${(s.edges || []).length} Kanten</div></div></div>`).join('') || '<p class="small">Keine ältere Flächenskizze.</p>'}</div>`;
     $('#editPhotos').onclick = () => go(`#/p/${pid}?tab=photos`);
     $('#newSheet').onclick = () => newSheet(pid);
     $('#pdfSketch').onclick = () => $('#in-pdf').click();
     $('#dachform').onclick = () => go(`#/dachform/${pid}`);
+    $('#aufmassSkizze').onclick = () => go(`#/aufmass/${pid}`);
     const pdfInput = $('#in-pdf');
     pdfInput.onchange = async () => {
       const file = pdfInput.files && pdfInput.files[0];
@@ -1002,6 +1009,148 @@ async function speichereLuftbild(pid, project, ring, adresse, umriss, land, punk
   const caption = zeilen.join('\n');
   const rec = { id: uid(), projectId: pid, created: Date.now(), time, timeKind: flug ? 'exif' : 'import', lat: null, lon: null, acc: null, address: adresse, source: 'dop', caption, original, stamped: r.stamped, thumb: r.thumb, width: r.width, height: r.height, measure: emptyMeasure() };
   await db.put('photos', rec);
+}
+async function viewAufmassFormen(pid) {
+  const gruppen = ['Steildach', 'Flachdach'];
+  const karten = (gruppe) => AUFMASS_FORMEN.filter((f) => f.gruppe === gruppe).map((f) => `<button type="button" class="dach-karte" data-nav="#/aufmass/${pid}/${f.id}">${aufmassVorschau(f.id)}<b>${esc(f.name)}</b></button>`).join('');
+  APP.innerHTML = header('Skizze aus Aufmaß', { back: `#/p/${pid}?tab=sketches` }) +
+    `<main id="aufmassliste"><p class="small">Zuerst die Dachform wählen. Danach trägst du die Maße ins Aufmaß-Blatt ein.</p>${gruppen.map((g) => `<h2 class="dach-gruppe">${g}</h2><div class="dach-liste">${karten(g)}</div>`).join('')}</main>`;
+}
+function aufmassLesen(form) {
+  const felder = $('#aufmassblatt');
+  const eingabe = {};
+  if (!felder) return eingabe;
+  for (const f of aufmassFelder(form.id)) eingabe[f.key] = felder.elements[f.key]?.value ?? '';
+  return eingabe;
+}
+function kennzahlenHtml(k) {
+  return `<div class="auf-kennz">${kennzahlenText(k).map(([n, w]) => `<div><span class="small">${esc(n)}</span><b>${esc(w)}</b></div>`).join('')}</div>`;
+}
+async function speichereAufmassStand(pid, formId, werte, manuell, sheetId) {
+  const project = await db.get('projects', pid);
+  if (project) {
+    project.aufmassEntwurf = { form: formId, werte, manuell, sheetId: sheetId || null, updated: Date.now() };
+    project.updated = Date.now();
+    await db.put('projects', project);
+  }
+  if (sheetId) {
+    const sheet = await db.get('sheets', sheetId);
+    if (sheet) {
+      sheet.aufmass = { form: formId, werte, manuell, updated: Date.now() };
+      sheet.updated = Date.now();
+      await db.put('sheets', sheet);
+    }
+  }
+}
+async function viewAufmassBlatt(pid, formId, q) {
+  const form = aufmassForm(formId);
+  const project = await db.get('projects', pid);
+  if (!form || !project) return go(`#/p/${pid}?tab=sketches`);
+  const sheetId = q.get('sheet');
+  const sheet = sheetId ? await db.get('sheets', sheetId) : null;
+  const start = sheet?.aufmass?.form === formId ? sheet.aufmass : (project.aufmassEntwurf?.form === formId ? project.aufmassEntwurf : { werte: {}, manuell: [] });
+  let manuell = [...(start.manuell || [])];
+  let stand = ergaenzeAufmass(formId, start.werte || {}, manuell);
+  const felderHtml = () => aufmassFelder(formId).map((f) => {
+    const val = stand.werte[f.key];
+    const auto = val != null && !manuell.includes(f.key);
+    return `<label class="f auf-feld${auto ? ' auto' : ''}">${esc(f.label)}${f.unit ? ` (${f.unit})` : ''}${f.optional ? ' · optional' : ''}<input class="inp" name="${f.key}" inputmode="decimal" value="${val == null ? '' : komma(val, f.unit === '°' ? 1 : 2)}"></label>`;
+  }).join('');
+  APP.innerHTML = header(form.name, { back: sheetId ? `#/sheet/${sheetId}` : `#/aufmass/${pid}` }) +
+    `<main>
+      <div class="auf-tabs"><button type="button" class="btn on" id="tabAufmass">Aufmaß</button><button type="button" class="btn" id="tab3d">3D-Modell</button></div>
+      <div id="aufmassTeil">
+        <div class="card dach-gross">${aufmassVorschau(formId)}</div>
+        <form id="aufmassblatt" class="card">${felderHtml()}
+          <p class="small">Abgeleitete Werte werden vorgeschlagen. Jedes Feld lässt sich überschreiben. Leere Felder halten die Skizze nicht auf.</p>
+          <div id="aufKennz">${kennzahlenHtml(stand.kennzahlen)}</div>
+          <button class="btn primary block" type="submit" style="margin-top:10px">Skizze übernehmen</button>
+        </form>
+      </div>
+      <div id="auf3dTeil" hidden>
+        <div class="card"><canvas id="auf3d" aria-label="3D-Modell"></canvas><p class="small">Drehen mit einem Finger oder der Maus. Zwei Finger oder das Mausrad zoomen. Mit zwei Fingern oder Umschalt-Ziehen schieben.</p><div id="auf3dKennz">${kennzahlenHtml(stand.kennzahlen)}</div></div>
+      </div>
+    </main>`;
+  let modell = null;
+  const zeige3d = (an) => {
+    $('#aufmassTeil').hidden = an;
+    $('#auf3dTeil').hidden = !an;
+    $('#tabAufmass').classList.toggle('on', !an);
+    $('#tab3d').classList.toggle('on', an);
+    if (an) {
+      const canvas = $('#auf3d');
+      const gebaut = baueModell(formId, stand.werte, manuell);
+      if (!modell) modell = mount3d(canvas, gebaut);
+      else modell.setModell(gebaut);
+      $('#auf3dKennz').innerHTML = kennzahlenHtml(gebaut.kennzahlen);
+    }
+  };
+  cleanup.push(() => modell?.destroy());
+  $('#tabAufmass').onclick = () => zeige3d(false);
+  $('#tab3d').onclick = () => zeige3d(true);
+  const aktualisieren = async (quelle) => {
+    const eingabe = aufmassLesen(form);
+    if (quelle && !manuell.includes(quelle)) manuell.push(quelle);
+    stand = ergaenzeAufmass(formId, eingabe, manuell);
+    for (const f of aufmassFelder(formId)) {
+      const inp = $('#aufmassblatt').elements[f.key];
+      if (!inp || inp === document.activeElement) continue;
+      const val = stand.werte[f.key];
+      inp.value = val == null ? '' : komma(val, f.unit === '°' ? 1 : 2);
+      inp.closest('label')?.classList.toggle('auto', val != null && !manuell.includes(f.key));
+    }
+    $('#aufKennz').innerHTML = kennzahlenHtml(stand.kennzahlen);
+    await speichereAufmassStand(pid, formId, stand.werte, manuell, sheetId);
+  };
+  $('#aufmassblatt').addEventListener('input', (e) => {
+    const name = e.target?.name;
+    if (name) aktualisieren(name);
+  });
+  $('#aufmassblatt').addEventListener('focusout', (e) => {
+    const name = e.target?.name;
+    const f = aufmassFelder(formId).find((x) => x.key === name);
+    if (!f || stand.werte[f.key] == null) return;
+    e.target.value = komma(stand.werte[f.key], f.unit === '°' ? 1 : 2);
+  });
+  $('#aufmassblatt').onsubmit = async (e) => {
+    e.preventDefault();
+    await aktualisieren();
+    const z = aufmassZeichnung(formId, stand.werte, manuell);
+    if (!z?.vollstaendig) return toast('Die Skizze konnte nicht erzeugt werden');
+    const alt = sheetId ? await db.get('sheets', sheetId) : null;
+    if (alt?.doc) {
+      z.doc.shapes = alt.doc.shapes || [];
+      z.doc.texts = alt.doc.texts || [];
+      z.doc.strokes = alt.doc.strokes || [];
+      z.doc.dims = alt.doc.dims || [];
+      z.doc.markers = alt.doc.markers || [];
+    }
+    const rec = alt || { id: uid(), projectId: pid, created: Date.now(), width: 1400, height: 1400, strokes: [] };
+    rec.updated = Date.now();
+    rec.title = alt?.title || form.name;
+    rec.doc = z.doc;
+    rec.aufmass = { form: formId, werte: z.werte, manuell: z.manuell, updated: Date.now() };
+    await db.put('sheets', rec);
+    await speichereAufmassStand(pid, formId, z.werte, z.manuell, rec.id);
+    await touchProject(pid);
+    toast('Skizze übernommen');
+    go(`#/sheet/${rec.id}`);
+  };
+}
+async function viewAufmass3d(sheetId) {
+  const sheet = await db.get('sheets', sheetId);
+  if (!sheet?.aufmass) return go(sheet ? `#/sheet/${sheetId}` : '#/');
+  const stand = ergaenzeAufmass(sheet.aufmass.form, sheet.aufmass.werte || {}, sheet.aufmass.manuell || []);
+  const modellDaten = baueModell(sheet.aufmass.form, stand.werte, stand.manuell);
+  APP.innerHTML = header('3D-Modell', { back: `#/sheet/${sheetId}` }) +
+    `<main class="auf-3d-seite"><div class="card"><canvas id="auf3d" aria-label="3D-Modell"></canvas>
+      <p class="small">Drehen mit einem Finger oder der Maus. Zwei Finger oder das Mausrad zoomen. Mit zwei Fingern oder Umschalt-Ziehen schieben.</p>
+      ${kennzahlenHtml(modellDaten.kennzahlen)}
+      <button type="button" class="btn block" id="aufZurueckBlatt" style="margin-top:10px">Aufmaß öffnen</button>
+    </div></main>`;
+  const sicht = mount3d($('#auf3d'), modellDaten);
+  cleanup.push(() => sicht.destroy());
+  $('#aufZurueckBlatt').onclick = () => go(`#/aufmass/${sheet.projectId}/${sheet.aufmass.form}?sheet=${sheet.id}`);
 }
 async function viewDachformen(pid) {
   const gruppen = ['Steildach', 'Flachdach', 'Sonderformen'];

@@ -1,8 +1,8 @@
 // Service Worker: App-Shell offline verfügbar (Cache-first), Daten liegen in IndexedDB.
 // Alle URLs werden relativ zum Skript aufgelöst, damit die App unter einem Unterpfad
 // (z. B. https://rajko89.github.io/baudoku/) funktioniert.
-// v1.9.9: Notizen zeigen kein Änderungsdatum mehr.
-const VERSION = 'baudoku-v1.9.9';
+// v1.10.0: Skizze aus Aufmaß mit 3D-Modell.
+const VERSION = 'baudoku-v1.10.0';
 const ASSET_PATHS = [
   './',
   './index.html',
@@ -25,6 +25,8 @@ const ASSET_PATHS = [
   './js/pdf-skizze.js',
   './js/gebaeude.js',
   './js/dachformen.js',
+  './js/aufmass-blatt.js',
+  './js/aufmass-3d.js',
   './js/archiv.js',
   './vendor/jspdf.umd.min.js',
   './vendor/jszip.min.js',
