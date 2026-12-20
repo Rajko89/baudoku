@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AUFMASS_FORMEN, ergaenzeAufmass, aufmassZeichnung, komma } from '../js/aufmass-blatt.js';
-import { baueModell } from '../js/aufmass-3d.js';
+import { AUFMASS_FORMEN, ergaenzeAufmass, aufmassZeichnung, komma, kennzahlenText, aufmassForm } from '../js/aufmass-blatt.js';
+import { baueModell, PDF_ANSICHTEN } from '../js/aufmass-3d.js';
 import { evaluateFaces } from '../js/plan.js';
 
 test('acht Aufmaß-Dachformen sind vorhanden', () => {
@@ -82,4 +82,19 @@ test('3D-Modell hat Wände in Traufhöhe und ein Dach bis zur Firsthöhe', () =>
   assert.ok(walm.kanten.some((k) => k.art === 'grat'));
   const winkel = baueModell('winkeldach', { trauflaenge: 12, breite: 10, schenkel: 5, steg: 5, traufhoehe: 3 }, ['trauflaenge', 'breite', 'schenkel', 'steg', 'traufhoehe']);
   assert.ok(winkel.kanten.some((k) => k.art === 'kehle'));
+});
+
+test('PDF-3D nutzt zwei Gegenansichten und Kennzahlen aus gespeicherten Aufmaßdaten', () => {
+  assert.equal(PDF_ANSICHTEN.length, 2);
+  assert.ok(Math.abs(PDF_ANSICHTEN[1].yaw - PDF_ANSICHTEN[0].yaw) > 2);
+  const gespeichert = { form: 'satteldach', werte: { trauflaenge: 12, breite: 8, sparren: 5.2, traufhoehe: 3 }, manuell: ['trauflaenge', 'breite', 'sparren', 'traufhoehe'] };
+  const stand = ergaenzeAufmass(gespeichert.form, gespeichert.werte, gespeichert.manuell);
+  const modell = baueModell(gespeichert.form, stand.werte, stand.manuell);
+  assert.ok(modell.faces.length >= 5);
+  const text = [['Dachform', aufmassForm(gespeichert.form).name], ...kennzahlenText(stand.kennzahlen)].map((z) => z.join(' ')).join(' | ');
+  assert.match(text, /Satteldach/);
+  assert.match(text, /m²/);
+  assert.match(text, /3,00 m/);
+  assert.match(text, /°/);
+  assert.doesNotMatch(text, /Maße fehlen|Maß fehlt/);
 });

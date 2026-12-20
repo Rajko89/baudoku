@@ -267,6 +267,87 @@ function farbe(art, licht) {
   return `rgb(${Math.round(226 * t)},${Math.round(214 * t)},${Math.round(196 * t)})`;
 }
 
+export const PDF_ANSICHTEN = [
+  { id: 'vorne-links', titel: 'Schräg von vorne links', yaw: -0.85, pitch: 0.46, dist: 1 },
+  { id: 'hinten-rechts', titel: 'Schräg von hinten rechts', yaw: Math.PI + 0.85, pitch: 0.46, dist: 1 },
+];
+
+function mitteVon(modell) {
+  const b = modell.box;
+  return v((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2);
+}
+
+function spannweiteVon(modell) {
+  const b = modell.box;
+  return Math.max(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ, 4);
+}
+
+function kameraPunktVon(modell, cam, p) {
+  const m = mitteVon(modell);
+  let x = p.x - m.x, y = p.y - m.y, z = p.z - m.z;
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+  const x1 = x * cy - y * sy, y1 = x * sy + y * cy;
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const y2 = y1 * cp - z * sp, z2 = y1 * sp + z * cp;
+  return v(x1, y2, z2);
+}
+
+export function maleModell(ctx, modell, cam, w, h) {
+  if (!ctx || !modell) return;
+  const mitte = mitteVon(modell);
+  const proj = (p) => {
+    const q = kameraPunktVon(modell, cam, p);
+    const scale = (Math.min(w, h) * 0.62) / (spannweiteVon(modell) * (cam.dist || 1));
+    return {
+      x: w / 2 + (q.x + (cam.panX || 0)) * scale,
+      y: h / 2 - (q.z + (cam.panY || 0)) * scale,
+      d: q.y,
+    };
+  };
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#d9e2ea';
+  ctx.fillRect(0, 0, w, h);
+  const licht = norm(v(0.45, -0.7, 0.85));
+  const flaechen = modell.faces.map((f) => {
+    const pts = f.pts.map((p) => proj(p));
+    const depth = pts.reduce((s, p) => s + p.d, 0) / pts.length;
+    const n = kameraPunktVon(modell, cam, v(f.n.x + mitte.x, f.n.y + mitte.y, f.n.z + mitte.z));
+    const nn = norm(v(n.x, n.y, n.z));
+    const hell = 0.35 + 0.65 * Math.max(0, nn.x * licht.x + nn.z * licht.z + (-nn.y) * 0.25);
+    return { pts, depth, art: f.art, hell };
+  }).sort((a, b) => b.depth - a.depth);
+  for (const f of flaechen) {
+    if (f.pts.length < 3) continue;
+    ctx.beginPath();
+    ctx.moveTo(f.pts[0].x, f.pts[0].y);
+    for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i].x, f.pts[i].y);
+    ctx.closePath();
+    ctx.fillStyle = farbe(f.art, f.hell);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(31,41,51,.35)';
+    ctx.lineWidth = Math.max(1, w / 700);
+    ctx.stroke();
+  }
+  ctx.lineWidth = Math.max(1.6, w / 420);
+  for (const k of modell.kanten || []) {
+    const a = proj(k.a), b = proj(k.b);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.strokeStyle = k.art === 'first' || k.art === 'kehle' ? '#1c4f86' : '#1f2933';
+    ctx.stroke();
+  }
+}
+
+export function renderModell(modell, ansicht = {}, groesse = {}) {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(groesse.width || 1400));
+  canvas.height = Math.max(1, Math.round(groesse.height || 1000));
+  const cam = { yaw: 0.7, pitch: 0.48, dist: 1, panX: 0, panY: 0, ...ansicht };
+  maleModell(canvas.getContext('2d'), modell, cam, canvas.width, canvas.height);
+  return canvas;
+}
+
 export function mount3d(canvas, modell) {
   const ctx = canvas.getContext('2d');
   const cam = { yaw: 0.7, pitch: 0.48, dist: 1, panX: 0, panY: 0 };
@@ -285,72 +366,10 @@ export function mount3d(canvas, modell) {
     return { w, h, dpr };
   }
 
-  function mitte() {
-    const b = live.box;
-    return v((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2);
-  }
-
-  function spannweite() {
-    const b = live.box;
-    return Math.max(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ, 4);
-  }
-
-  function kameraPunkt(p) {
-    const m = mitte();
-    let x = p.x - m.x, y = p.y - m.y, z = p.z - m.z;
-    const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
-    const x1 = x * cy - y * sy, y1 = x * sy + y * cy;
-    const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
-    const y2 = y1 * cp - z * sp, z2 = y1 * sp + z * cp;
-    return v(x1, y2, z2);
-  }
-
-  function proj(p, w, h) {
-    const q = kameraPunkt(p);
-    const scale = (Math.min(w, h) * 0.62) / (spannweite() * cam.dist);
-    return {
-      x: w / 2 + (q.x + cam.panX) * scale,
-      y: h / 2 - (q.z + cam.panY) * scale,
-      d: q.y,
-    };
-  }
-
   function zeichnen() {
     if (!live) return;
     const { w, h } = groesse();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#d9e2ea';
-    ctx.fillRect(0, 0, w, h);
-    const licht = norm(v(0.45, -0.7, 0.85));
-    const flaechen = live.faces.map((f) => {
-      const pts = f.pts.map((p) => proj(p, w, h));
-      const depth = pts.reduce((s, p) => s + p.d, 0) / pts.length;
-      const n = kameraPunkt(v(f.n.x + mitte().x, f.n.y + mitte().y, f.n.z + mitte().z));
-      const nn = norm(v(n.x, n.y, n.z));
-      const hell = 0.35 + 0.65 * Math.max(0, nn.x * licht.x + nn.z * licht.z + (-nn.y) * 0.25);
-      return { pts, depth, art: f.art, hell };
-    }).sort((a, b) => b.depth - a.depth);
-    for (const f of flaechen) {
-      if (f.pts.length < 3) continue;
-      ctx.beginPath();
-      ctx.moveTo(f.pts[0].x, f.pts[0].y);
-      for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i].x, f.pts[i].y);
-      ctx.closePath();
-      ctx.fillStyle = farbe(f.art, f.hell);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(31,41,51,.35)';
-      ctx.lineWidth = Math.max(1, w / 700);
-      ctx.stroke();
-    }
-    ctx.lineWidth = Math.max(1.6, w / 420);
-    for (const k of live.kanten || []) {
-      const a = proj(k.a, w, h), b = proj(k.b, w, h);
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.strokeStyle = k.art === 'first' || k.art === 'kehle' ? '#1c4f86' : '#1f2933';
-      ctx.stroke();
-    }
+    maleModell(ctx, live, cam, w, h);
   }
 
   function loop() { zeichnen(); raf = 0; }

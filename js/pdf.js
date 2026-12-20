@@ -10,6 +10,8 @@ import { renderDoc, blankCanvas } from './draw.js';
 import { importLegacyStrokes, evaluateCycle, findCycles, partSummary } from './plan.js';
 import { gebaeudeZeilen } from './gebaeude.js';
 import { computeFace, formatCalcText, scaleWarning } from './sketch-calc.js';
+import { aufmassForm, ergaenzeAufmass, kennzahlenText } from './aufmass-blatt.js';
+import { baueModell, renderModell, PDF_ANSICHTEN } from './aufmass-3d.js';
 
 const M = 15, PW = 210, PH = 297, CW = PW - 2 * M;
 const ACC = [232, 89, 12], GREY = [91, 102, 114];
@@ -126,7 +128,47 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
         const ev = evaluateCycle(drawn, cyc.nodes);
         ev.steps.forEach((line) => { if (line && line !== 'Maße fehlen') txt(line, 10); });
       }
+      await fuegeAufmass3dEin(sh);
     }
+  }
+
+  async function fuegeAufmass3dEin(sh) {
+    const daten = sh?.aufmass || sh?.doc?.aufmass;
+    if (!daten?.form || !aufmassForm(daten.form)) return;
+    const stand = ergaenzeAufmass(daten.form, daten.werte || {}, daten.manuell || []);
+    const modell = baueModell(daten.form, stand.werte, stand.manuell);
+    if (!modell) return;
+    progress('3D-Modell ' + (sh.title || aufmassForm(daten.form).name));
+    newPage();
+    h1('3D-Modell');
+    const bilder = PDF_ANSICHTEN.map((ansicht) => {
+      const c = renderModell(modell, ansicht, { width: 1400, height: 1000 });
+      return { titel: ansicht.titel, data: c.toDataURL('image/jpeg', 0.9), w: c.width, h: c.height };
+    });
+    const gap = 6;
+    const colW = (CW - gap) / 2;
+    const imgH = colW * bilder[0].h / bilder[0].w;
+    need(imgH + 28);
+    bilder.forEach((bild, i) => {
+      const x = M + i * (colW + gap);
+      doc.addImage(bild.data, 'JPEG', x, y, colW, imgH);
+      doc.setDrawColor(200); doc.setLineWidth(0.2); doc.rect(x, y, colW, imgH);
+    });
+    y += imgH + 5;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...GREY);
+    bilder.forEach((bild, i) => {
+      const x = M + i * (colW + gap);
+      doc.text(bild.titel, x + colW / 2, y, { align: 'center' });
+    });
+    y += 8;
+    const formName = aufmassForm(daten.form).name;
+    const zeilen = [['Dachform', formName], ...kennzahlenText(stand.kennzahlen)];
+    zeilen.forEach(([label, wert]) => {
+      need(7);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...GREY); doc.text(label, M, y + 4);
+      doc.setFont('helvetica', 'normal'); doc.setTextColor(20, 24, 29); doc.text(String(wert), M + 52, y + 4);
+      y += 6.2;
+    });
   }
 
   if (opts.includeSketches !== false && sketches.length) {
