@@ -595,7 +595,13 @@ function paintMeasureLabels(ctx, doc, X, Y, ann, fontPx, faceFont = fontPx, z = 
     ctx.font = `700 ${lab.font}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.lineWidth = Math.max(3, fontPx / 4);
+    if (doc.skipFaces) {
+      const bw = (lab.textWidth || 40) + 14;
+      const bh = (lab.font || fontPx) + 10;
+      ctx.fillStyle = 'rgba(255,255,255,.96)';
+      ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
+    }
+    ctx.lineWidth = Math.max(doc.skipFaces ? 5 : 3, fontPx / 3);
     ctx.strokeStyle = '#fff';
     ctx.strokeText(lab.text, 0, 0);
     ctx.fillStyle = lab.color || MEASURE;
@@ -868,6 +874,16 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack, fotos = [],
     </form>
     <div id="edgePick" hidden></div>
     <div id="drawCtx"></div>
+    <div id="faceInfo" class="face-info" hidden></div>
+    <div id="drawAssist" class="draw-assist">
+      <button type="button" id="draw-pan">Schieben</button>
+      <button type="button" id="draw-zoom-in">Zoom +</button>
+      <button type="button" id="draw-zoom-out">Zoom −</button>
+      <button type="button" id="draw-full">Vollbild</button>
+      <button type="button" id="draw-photo-add">Foto einfügen</button>
+      <button type="button" id="draw-help" aria-label="Hilfe">?</button>
+    </div>
+    <input id="drawFotoInput" type="file" accept="image/*" hidden>
     <div id="drawDock">
     <button type="button" id="draw-grip" aria-expanded="true">▾ Werkzeuge zuklappen</button>
     <div class="draw-history">
@@ -1150,14 +1166,14 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack, fotos = [],
     if (pinBtn) pinBtn.classList.toggle('on', tool === 'fotopin');
     const lockBtn = el.querySelector('#draw-lock');
     if (lockBtn) lockBtn.classList.toggle('on', tool === 'lock');
+    const showInk = tool === 'pen' || detail === 'line' || detail === 'shape';
     const symbolBar = el.querySelector('#symbolBar');
     if (symbolBar) {
-      symbolBar.hidden = !symbolsOpen || !toolsOpen;
+      symbolBar.hidden = !symbolsOpen || !toolsOpen || showInk;
       symbolBar.querySelectorAll('[data-sym]').forEach((b) => b.classList.toggle('on', b.dataset.sym === tool));
     }
     const bar = el.querySelector('#penBar');
-    const showInk = tool === 'pen' || detail === 'line' || detail === 'shape';
-    bar.classList.toggle('on', showInk);
+    bar.classList.toggle('on', showInk && !symbolsOpen);
     bar.classList.toggle('pen', tool === 'pen');
     bar.classList.toggle('ink', tool !== 'pen');
     const activeColor = selectedShape ? ((doc.shapes || []).find((s) => s.id === selectedShape)?.color) : selectedEdge ? edgeLook(edgeById(doc, selectedEdge) || {}).color : (tool === 'pen' ? pen.color : lineColor);
@@ -1203,6 +1219,12 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack, fotos = [],
       msgBox.textContent = msg;
       clearTimeout(msgBox._t);
       if (msg) msgBox._t = setTimeout(() => { msgBox.classList.add('weg'); }, 4200);
+    }
+    const faceInfo = el.querySelector('#faceInfo');
+    if (faceInfo && !doc.skipFaces) {
+      const texte = evaluateFaces(doc).map((f) => f.text).filter(Boolean);
+      faceInfo.hidden = !texte.length;
+      faceInfo.textContent = texte.join(' · ');
     }
     const ctxBar = el.querySelector('#drawCtx');
     ctxBar.innerHTML = [
@@ -1304,7 +1326,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack, fotos = [],
       if (sel === e.id && tool === 'erase') { ctx2.strokeStyle = '#e03131'; ctx2.lineWidth = 6 * z; ctx2.setLineDash([]); ctx2.stroke(); }
       ctx2.setLineDash([]);
     }
-    paintMeasureLabels(ctx2, d, X, Y, ann, 15 * z, 16 * z, z);
+    paintMeasureLabels(ctx2, d, X, Y, ann, (d.skipFaces ? 22 : 15) * z, (d.skipFaces ? 22 : 16) * z, z);
     for (const n of d.nodes || []) {
       const right = (d.rights || []).some((r) => r.node === n.id);
       ctx2.beginPath(); ctx2.arc(X(n.x), Y(n.y), (right ? 8 : 5) * z, 0, 7);
@@ -1487,10 +1509,14 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack, fotos = [],
       if (!f.text) continue;
       ctx2.font = `700 ${16 * z}px sans-serif`;
       const tw = ctx2.measureText(f.text).width + 16 * z;
+      const left = Math.min(X(0), X(1)), right = Math.max(X(0), X(1));
+      const top = Math.min(Y(0), Y(1)), bottom = Math.max(Y(0), Y(1));
+      const x = Math.max(left + tw / 2 + 4, Math.min(right - tw / 2 - 4, X(f.x)));
+      const y = Math.max(top + 20 * z, Math.min(bottom - 8 * z, Y(f.y)));
       ctx2.fillStyle = 'rgba(255,255,255,.94)';
-      ctx2.fillRect(X(f.x) - tw / 2, Y(f.y) - 16 * z, tw, 28 * z);
+      ctx2.fillRect(x - tw / 2, y - 16 * z, tw, 28 * z);
       ctx2.fillStyle = f.ok ? '#0b7285' : '#c92a2a';
-      ctx2.fillText(f.text, X(f.x), Y(f.y) + 5 * z);
+      ctx2.fillText(f.text, x, y + 5 * z);
     }
     if (active?.tool === 'line' && active.angled?.right && active.start) {
       ctx2.fillStyle = '#2b8a3e'; ctx2.font = `700 ${16 * z}px sans-serif`; ctx2.textAlign = 'left';
@@ -1659,13 +1685,23 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack, fotos = [],
     }
     return { x: clamp(px0), y: clamp(py0) };
   }
+  function innen(x, y, d) {
+    const r = Math.max(0.012, (+d || 0.04) / 2);
+    return { x: Math.max(r, Math.min(1 - r, x)), y: Math.max(r, Math.min(1 - r, y)) };
+  }
   function symbolAt(kind, x, y) {
     const box = symbolBox(view.iw || img.naturalWidth || img.width || 1000, view.ih || img.naturalHeight || img.height || 1400);
     if (LABELED_SYMBOLS[kind]) {
       const spec = LABELED_SYMBOLS[kind];
-      return { kind, x: clamp(x), y: clamp(y), d: symbolSizeMin(kind), text: spec.label, color: spec.color || lineColor, symbol: true };
+      const d = symbolSizeMin(kind);
+      const spot = innen(x, y, d);
+      return { kind, x: spot.x, y: spot.y, d, text: spec.label, color: spec.color || lineColor, symbol: true };
     }
-    if (ICON_KINDS.has(kind)) return { kind, x: clamp(x), y: clamp(y), d: Math.max(box.d * 6, 0.14), color: lineColor, symbol: true };
+    if (ICON_KINDS.has(kind)) {
+      const d = Math.max(box.d * 6, 0.14);
+      const spot = innen(x, y, d);
+      return { kind, x: spot.x, y: spot.y, d, color: lineColor, symbol: true };
+    }
     if (kind === 'circle') return { kind: 'circle', x: clamp(x), y: clamp(y), d: box.d, w: box.w, h: box.h, color: lineColor, dash: false, symbol: true };
     const left = Math.max(0, Math.min(1 - box.w, x - box.w / 2));
     const top = Math.max(0, Math.min(1 - box.h, y - box.h / 2));
@@ -1930,6 +1966,10 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack, fotos = [],
     ev.preventDefault();
     try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* Test-Events */ }
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (schieben && pointers.size < 2) {
+      active = { tool: 'pan', x: ev.clientX, y: ev.clientY, ox: view.ox, oy: view.oy };
+      return;
+    }
     if (pointers.size >= 2) { if (active?.stamp) return; beginPinch(); return; }
     if (hands === 'hold' || hands === 'pinch') return;
     hands = 'draw';
@@ -2152,7 +2192,12 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack, fotos = [],
         if (!hit) msg = 'Keine geschlossene Fläche an dieser Stelle.';
         else {
           ann = hit.ev.edgeNotes || [];
-          msg = hit.ev.steps.join('\n');
+          const info = el.querySelector('#faceInfo');
+          if (info) {
+            info.hidden = false;
+            info.textContent = hit.ev.steps.join(' · ');
+          }
+          msg = '';
         }
         paint();
       }
@@ -2163,6 +2208,16 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack, fotos = [],
     if ((hands === 'pinch' || pointers.size >= 2) && !active?.stamp) {
       if (hands !== 'pinch') beginPinch();
       else pinchApply();
+      return;
+    }
+    if (active?.tool === 'pan') {
+      const r = canvas.getBoundingClientRect();
+      const kx = canvas.width / (r.width || 1);
+      const ky = canvas.height / (r.height || 1);
+      view.ox = active.ox + (ev.clientX - active.x) * kx;
+      view.oy = active.oy + (ev.clientY - active.y) * ky;
+      clampView();
+      paint();
       return;
     }
     if (hands === 'hold' || !active) return;
@@ -2630,6 +2685,46 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack, fotos = [],
     if (onOpenPhoto) onOpenPhoto(pin.photoId);
     else location.hash = `#/photo/${pin.photoId}`;
   }
+  let schieben = false;
+  function zoomUm(factor) {
+    layout();
+    userZoom = Math.min(maxZoom, Math.max(minZoom, userZoom * factor));
+    const nx = (canvas.width / 2 - view.ox) / ((view.iw * view.s) || 1);
+    const ny = (canvas.height / 2 - view.oy) / ((view.ih * view.s) || 1);
+    view.s = view.s0 * userZoom;
+    view.ox = canvas.width / 2 - nx * view.iw * view.s;
+    view.oy = canvas.height / 2 - ny * view.ih * view.s;
+    clampView();
+    paint();
+  }
+  el.querySelector('#draw-pan').onclick = () => {
+    schieben = !schieben;
+    el.querySelector('#draw-pan').classList.toggle('on', schieben);
+    msg = schieben ? 'Schieben: mit dem Finger die Skizze verschieben.' : '';
+    paint();
+  };
+  el.querySelector('#draw-zoom-in').onclick = () => zoomUm(1.25);
+  el.querySelector('#draw-zoom-out').onclick = () => zoomUm(0.8);
+  el.querySelector('#draw-full').onclick = () => {
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else el.requestFullscreen?.();
+  };
+  el.querySelector('#draw-help').onclick = () => modal({
+    title: 'Hilfe',
+    html: '<p>Ein Finger zeichnet. Zwei Finger zoomen und schieben. „Schieben“ verschiebt die Skizze mit einem Finger. Zoom + und Zoom − ändern die Ansicht. Vollbild nutzt den ganzen Bildschirm. Foto einfügen legt ein Projektfoto ab. Foto-Pin setzt einen nummerierten Verweis auf ein Foto.</p>',
+    buttons: [{ label: 'Schließen', value: null, cls: 'primary' }],
+  });
+  el.querySelector('#draw-photo-add').onclick = () => el.querySelector('#drawFotoInput').click();
+  el.querySelector('#drawFotoInput').onchange = async () => {
+    const file = el.querySelector('#drawFotoInput').files?.[0];
+    el.querySelector('#drawFotoInput').value = '';
+    const pid = sheet?.projectId || photo?.projectId || sketch?.projectId;
+    if (!file || !pid) { msg = 'Foto konnte nicht eingefügt werden.'; paint(); return; }
+    const blob = file;
+    await db.put('photos', { id: uid(), projectId: pid, created: Date.now(), time: Date.now(), source: 'import', caption: file.name || 'Foto', original: blob, stamped: blob, thumb: blob, measure: emptyMeasure() });
+    msg = 'Foto im Projekt gespeichert.';
+    paint();
+  };
   el.querySelector('#draw-pen').onclick = () => { tool = 'pen'; paint(); };
   el.querySelector('#draw-line').onclick = () => { tool = 'line'; lineDash = false; paint(); };
   el.querySelector('#draw-erase').onclick = () => {

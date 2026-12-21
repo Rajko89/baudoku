@@ -1752,12 +1752,29 @@ export function sketchProposals(doc) {
   });
   const areas = evaluateFaces(doc).map((f, i) => ({
     kind: 'area', sig: f.sig, bez: `Fläche ${f.ev.parts?.[0]?.label || ('F' + (i + 1))}`,
-    value: f.ok ? Math.round(f.ev.area * 100) / 100 : null,
-    unit: 'm²', missing: !f.ok, free: !!f.free, take: !!f.ok,
+    value: (() => {
+      if (f.ok && f.ev.area > 0) return Math.round(f.ev.area * 100) / 100;
+      if (f.free) return null;
+      return flaecheAusUmriss(doc, f.nodes);
+    })(),
+    unit: 'm²', missing: false, free: !!f.free, take: false,
     hint: f.ok ? '' : (f.ev.steps || []).slice(0, 4).join(' · '),
     steps: f.ev.steps || [], parts: f.ev.parts || [],
-  }));
+  })).map((area) => ({ ...area, missing: !(area.value > 0), take: area.value > 0 && !area.free }));
   return { sides, areas };
+}
+
+function flaecheAusUmriss(doc, nodeIds) {
+  const pts = (nodeIds || []).map((id) => (doc.nodes || []).find((n) => n.id === id)).filter(Boolean);
+  const m = +doc.scale?.metersPerNorm || 0;
+  if (pts.length < 3 || !(m > 0)) return null;
+  let a = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    a += p.x * q.y - q.x * p.y;
+  }
+  const flaeche = Math.round((Math.abs(a) / 2) * m * m * 100) / 100;
+  return flaeche > 0 ? flaeche : null;
 }
 
 /** Unabhängige Kopie: neue IDs, gleicher Inhalt. Katalog-IDs bleiben. */

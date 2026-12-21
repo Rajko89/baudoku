@@ -118,6 +118,21 @@ export function mengenCsv(liste) {
   return `\uFEFF${zeilen.join('\r\n')}\r\n`;
 }
 
+export function stueck(n, eins, viele) {
+  const k = Math.abs(Number(n) || 0);
+  return `${k} ${k === 1 ? eins : viele}`;
+}
+
+export function istFlaechenskizze(sheet) {
+  return !!(sheet?.aufmassPos || sheet?.title === 'Flächenskizze');
+}
+
+export function skizzenZaehler(sheets, sketches) {
+  const flaeche = (sketches || []).length + (sheets || []).filter(istFlaechenskizze).length;
+  const frei = (sheets || []).filter((s) => !s.aufmass && !istFlaechenskizze(s)).length;
+  return { flaeche, frei };
+}
+
 export function berlinDatum(jetzt = new Date()) {
   return new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', year: 'numeric' }).format(jetzt);
 }
