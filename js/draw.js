@@ -784,6 +784,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   let lastTapAt = 0;
   let lastTapX = 0;
   let lastTapY = 0;
+  let lastTapHit = null;
   let down = null;
   const title = sheet?.title || sketch?.title || (photo?.source === 'sketch' ? 'Skizze' : 'Zeichnen');
   const el = document.createElement('div');
@@ -799,6 +800,11 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     <div id="shapeBar" hidden>
       <button type="button" id="btn-symbol-size">Größe</button>
       <button type="button" id="btn-erase-shape">Symbol löschen</button>
+    </div>
+    <div id="lineDelete" hidden>
+      <button type="button" id="btn-erase-one">Linie löschen</button>
+      <button type="button" id="btn-erase-run" aria-pressed="false">Radierer</button>
+      <button type="button" id="btn-erase-part" hidden>Gebäudeteil löschen</button>
     </div>
     <div id="penBar">
       <button type="button" data-w="0.006">klein</button>
@@ -831,11 +837,6 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <button type="submit" id="split-apply">Übernehmen</button>
     </form>
     <div id="edgePick" hidden></div>
-    <div id="lineDelete" hidden>
-      <button type="button" id="btn-erase-one">Linie löschen</button>
-      <button type="button" id="btn-erase-run" aria-pressed="false">Radierer</button>
-      <button type="button" id="btn-erase-part" hidden>Gebäudeteil löschen</button>
-    </div>
     <div id="drawCtx"></div>
     <div id="drawDock">
     <button type="button" id="draw-grip" aria-expanded="true">▾ Werkzeuge zuklappen</button>
@@ -1196,7 +1197,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       const run = el.querySelector('#btn-erase-run');
       const ids = selectedEdge ? connectedEdgeIds(doc, selectedEdge) : [];
       const showPart = ids.length > 1 && ids.length < (doc.edges || []).length;
-      lineDelete.hidden = !selectedEdge && tool !== 'erase';
+      lineDelete.hidden = detail === 'line' || (!selectedEdge && tool !== 'erase');
       if (one) one.disabled = !(selectedEdge || selectedStroke);
       if (run) { run.classList.toggle('on', eraseRun); run.setAttribute('aria-pressed', eraseRun ? 'true' : 'false'); }
       if (part) part.hidden = !showPart;
@@ -2419,11 +2420,12 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const placing = tool === 'rect' || tool === 'circle' || tool === 'arrow' || tool === 'dim' || tool === 'marker' || isStamp(tool);
     const doubleShape = !down || tool === 'pen' || tool === 'measure' ? null : down.shape;
     const symbolGesture = down?.shape && isStamp(down.shape.kind);
+    const tapZiel = doubleShape || lastTapHit?.shape || lastTapHit?.line || lastTapHit?.text || null;
     draggingSymbol = false;
-    if (!symbolGesture && tool !== 'erase' && !split && tap && !(placing && !doubleShape) && Date.now() - lastTapAt < 360 && Math.hypot(ev.clientX - lastTapX, ev.clientY - lastTapY) < 32) {
-      const textHit = !down || tool === 'measure' || placing ? null : down.text;
-      const shapeHit = doubleShape;
-      const lineHit = down && !placing && tool !== 'text' ? down.line : null;
+    if (!symbolGesture && tool !== 'erase' && !split && tap && !(placing && !tapZiel) && Date.now() - lastTapAt < 360 && Math.hypot(ev.clientX - lastTapX, ev.clientY - lastTapY) < 32) {
+      const textHit = !down || tool === 'measure' ? null : (down.text || lastTapHit?.text || null);
+      const shapeHit = doubleShape || lastTapHit?.shape || null;
+      const lineHit = down && tool !== 'text' ? (down.line || lastTapHit?.line || null) : null;
       active = null;
       showSnap(null);
       hands = null;
@@ -2447,7 +2449,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       resetZoom();
       return;
     }
-    if (tap) { lastTapAt = Date.now(); lastTapX = ev.clientX; lastTapY = ev.clientY; }
+    if (tap) { lastTapAt = Date.now(); lastTapX = ev.clientX; lastTapY = ev.clientY; lastTapHit = down ? { line: down.line, shape: down.shape, text: down.text } : null; }
     hands = null;
     await end();
   };

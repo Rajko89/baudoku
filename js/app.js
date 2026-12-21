@@ -20,7 +20,7 @@ import { ladeKiEinstellungen, speichereKiEinstellungen, loescheKiSchluessel, KI_
 import { sichtbareProjekte, istArchiv } from './archiv.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.10.5';
+const APP_VERSION = 'baudoku-v1.10.6';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -38,7 +38,12 @@ window.__baudoku = { db, version: APP_VERSION };
 /* ---------- Router ---------- */
 function parseHash() { const h = location.hash.slice(1) || '/'; const [p, q] = h.split('?'); return { parts: p.split('/').filter(Boolean), q: new URLSearchParams(q || '') }; }
 export const go = h => { if (location.hash === h) route(); else location.hash = h; };
-async function route() {
+let routeKette = Promise.resolve();
+function route() {
+  routeKette = routeKette.then(routeJetzt, routeJetzt);
+  return routeKette;
+}
+async function routeJetzt() {
   cleanup.forEach(f => { try { f(); } catch (e) { } }); cleanup = [];
   while (urls.length) URL.revokeObjectURL(urls.pop());
   $('#modal-root').innerHTML = '';
@@ -637,7 +642,7 @@ async function viewPhoto(id) {
     <div class="grid2"><button class="btn" id="reSt">🔄 Stempel neu</button><button class="btn" id="reLoc">📍 Standort jetzt</button>
     <button class="btn" id="cover">⭐ Titelbild</button></div>
     <button class="btn danger block" id="delPh" style="margin-top:8px">🗑 Foto löschen</button></main>`;
-  let capT; $('#cap').addEventListener('input', e => { clearTimeout(capT); capT = setTimeout(async () => { ph.caption = e.target.value; await db.put('photos', ph); }, 400); });
+  let capT; const capFeld = $('#cap'); if (!capFeld) return; capFeld.addEventListener('input', e => { clearTimeout(capT); capT = setTimeout(async () => { ph.caption = e.target.value; await db.put('photos', ph); }, 400); });
   let deleted = false;
   cleanup.push(() => { clearTimeout(capT); if (deleted) return; const v = $('#cap')?.value; if (v != null && v !== ph.caption) { ph.caption = v; db.put('photos', ph); } });
   $$('[data-v]').forEach(b => b.onclick = () => { $('#pimg').src = url(ph[b.dataset.v]); });

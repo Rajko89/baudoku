@@ -215,7 +215,7 @@ body:has(.me) .toast{top:calc(130px + var(--safe-t));bottom:auto}
 #splitBar .split-x{min-width:48px;background:#c92a2a;color:#fff}
 #splitPoints{display:flex;flex-wrap:wrap;gap:6px;width:100%}
 #splitForm input{flex:1;min-width:0;min-height:48px;border:0;border-radius:12px;padding:0 10px;font-size:1rem}
-#lineDelete{display:flex;gap:8px;padding:8px;background:#3b1212}
+#lineDelete{position:absolute;left:8px;right:8px;bottom:8px;z-index:6;display:flex;gap:8px;padding:8px;background:#3b1212;border-radius:14px}
 #lineDelete[hidden]{display:none!important}
 #shapeBar{display:flex;gap:8px;padding:6px;background:#3b1212}
 #shapeBar[hidden]{display:none!important}
