@@ -1,8 +1,8 @@
 // Service Worker: App-Shell offline verfügbar (Cache-first), Daten liegen in IndexedDB.
 // Alle URLs werden relativ zum Skript aufgelöst, damit die App unter einem Unterpfad
 // (z. B. https://rajko89.github.io/baudoku/) funktioniert.
-// v1.10.3: Ablauf, RWA Lichtkuppel, Sekuranten und Regenfallrohr.
-const VERSION = 'baudoku-v1.10.3';
+// v1.10.4: aktuelles Gemini-Standardmodell und klarere KI-Fehler.
+const VERSION = 'baudoku-v1.10.4';
 const ASSET_PATHS = [
   './',
   './index.html',

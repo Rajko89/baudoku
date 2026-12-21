@@ -6,8 +6,9 @@ const SYMBOL_LABEL = {
 };
 
 export const KI_SPEICHER = 'baudoku-ki';
-export const KI_MODELL_STANDARD = 'gemini-2.5-flash';
-export const KI_MODELLE = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'];
+export const KI_MODELL_STANDARD = 'gemini-3.5-flash-lite';
+export const KI_MODELLE = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'];
+const KI_MODELLE_ALT = new Set(['gemini-2.5-flash', 'gemini-2.0-flash']);
 export const KI_TYPEN = {
   velux: 'VELUX Fenster',
   gaube: 'Gaube',
@@ -37,7 +38,13 @@ const TYP_ALIAS = {
 export function ladeKiEinstellungen(speicher = globalThis.localStorage) {
   try {
     const roh = JSON.parse(speicher?.getItem(KI_SPEICHER) || '{}');
-    return { key: String(roh.key || ''), model: String(roh.model || KI_MODELL_STANDARD) };
+    const key = String(roh.key || '');
+    let model = String(roh.model || KI_MODELL_STANDARD);
+    if (KI_MODELLE_ALT.has(model)) {
+      model = KI_MODELL_STANDARD;
+      if (speicher) speicher.setItem(KI_SPEICHER, JSON.stringify({ key, model }));
+    }
+    return { key, model };
   } catch {
     return { key: '', model: KI_MODELL_STANDARD };
   }
@@ -141,13 +148,27 @@ export function geminiText(antwort) {
   return parts.map((p) => p.text || '').join('\n').trim();
 }
 
+function googleDetail(text) {
+  try {
+    const data = JSON.parse(String(text || ''));
+    const msg = String(data?.error?.message || '').replace(/key=[^&\s"']+/gi, 'key=…').replace(/AIza[0-9A-Za-z_\-]{8,}/g, '…').trim();
+    return msg.slice(0, 180);
+  } catch {
+    return '';
+  }
+}
+
 export function geminiFehler({ status, online = true, text = '' } = {}) {
   if (!online) return 'Keine Internetverbindung. Die KI-Erkennung braucht Netz. Alle anderen Funktionen bleiben offline nutzbar.';
-  if (status === 400 && /API key|API_KEY|invalid/i.test(text)) return 'Der API-Schlüssel wurde abgelehnt. Bitte in den KI-Einstellungen prüfen.';
-  if (status === 401 || status === 403) return 'Der API-Schlüssel wurde abgelehnt. Bitte in den KI-Einstellungen prüfen.';
-  if (status === 429) return 'Zu viele Anfragen. Bitte kurz warten und erneut versuchen.';
-  if (status >= 500) return 'Der Gemini-Dienst ist gerade nicht erreichbar. Bitte später erneut versuchen.';
-  if (status) return 'Die KI-Anfrage ist fehlgeschlagen. Bitte Schlüssel, Modell und Netz prüfen.';
+  const detail = googleDetail(text);
+  const zusatz = [status ? `HTTP ${status}` : '', detail].filter(Boolean).join(' · ');
+  const mit = (satz) => (zusatz ? `${satz} ${zusatz}` : satz);
+  if (status === 404) return mit('Das Modell ist nicht verfügbar (HTTP 404). Bitte ein aktuelles Modell wie gemini-3.5-flash-lite wählen.');
+  if (status === 400 && /API key|API_KEY|invalid/i.test(text)) return mit('Der API-Schlüssel wurde abgelehnt. Bitte in den KI-Einstellungen prüfen.');
+  if (status === 401 || status === 403) return mit('Der API-Schlüssel wurde abgelehnt. Bitte in den KI-Einstellungen prüfen.');
+  if (status === 429) return mit('Zu viele Anfragen. Bitte kurz warten und erneut versuchen.');
+  if (status >= 500) return mit('Der Gemini-Dienst ist gerade nicht erreichbar. Bitte später erneut versuchen.');
+  if (status) return mit('Die KI-Anfrage ist fehlgeschlagen. Bitte Schlüssel, Modell und Netz prüfen.');
   return 'Die KI-Anfrage ist fehlgeschlagen.';
 }
 
@@ -159,7 +180,7 @@ export function geminiKoerper(prompt, bilder) {
         ...bilder.map((b) => ({ inline_data: { mime_type: b.mime || 'image/jpeg', data: b.data } })),
       ],
     }],
-    generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
+    generationConfig: { responseMimeType: 'application/json' },
   };
 }
 

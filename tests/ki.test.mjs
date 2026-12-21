@@ -4,6 +4,7 @@ import {
   parseGeminiJson, parseAufbautenAntwort, parseSkizzeAntwort, dachformAusText,
   klemme01, drehePunkt, punktVonOben, punktAufFlaeche, flaechenListe,
   setzeAufbauten, grundskizzeAusKi, geminiFehler, zaehleTreffer, geminiKoerper,
+  ladeKiEinstellungen, KI_MODELL_STANDARD, KI_MODELLE, KI_SPEICHER,
 } from '../js/ki.js';
 import { dachZeichnung } from '../js/dachformen.js';
 import { evaluateFaces } from '../js/plan.js';
@@ -76,5 +77,36 @@ test('Fehlertexte und Anfragekörper bleiben deutsch und ohne Schlüssel im Prom
   assert.match(geminiFehler({ status: 403 }), /Schlüssel/);
   const body = geminiKoerper('Hallo', [{ mime: 'image/jpeg', data: 'abc' }]);
   assert.equal(body.generationConfig.responseMimeType, 'application/json');
+  assert.equal(body.generationConfig.temperature, undefined);
   assert.equal(body.contents[0].parts[1].inline_data.data, 'abc');
+});
+
+test('altes Gemini-Modell wird auf gemini-3.5-flash-lite umgestellt', () => {
+  assert.equal(KI_MODELL_STANDARD, 'gemini-3.5-flash-lite');
+  assert.deepEqual(KI_MODELLE, ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash']);
+  const data = new Map();
+  const speicher = {
+    getItem: (k) => (data.has(k) ? data.get(k) : null),
+    setItem: (k, v) => data.set(k, String(v)),
+  };
+  speicher.setItem(KI_SPEICHER, JSON.stringify({ key: 'lokal', model: 'gemini-2.5-flash' }));
+  assert.equal(ladeKiEinstellungen(speicher).model, 'gemini-3.5-flash-lite');
+  assert.equal(JSON.parse(speicher.getItem(KI_SPEICHER)).model, 'gemini-3.5-flash-lite');
+  speicher.setItem(KI_SPEICHER, JSON.stringify({ key: 'lokal', model: 'gemini-2.0-flash' }));
+  assert.equal(ladeKiEinstellungen(speicher).model, 'gemini-3.5-flash-lite');
+  speicher.setItem(KI_SPEICHER, JSON.stringify({ key: 'lokal', model: 'gemini-3.6-flash' }));
+  assert.equal(ladeKiEinstellungen(speicher).model, 'gemini-3.6-flash');
+});
+
+test('404 und andere HTTP-Fehler nennen Status und Google-Detail ohne Schlüssel', () => {
+  const text = JSON.stringify({ error: { message: 'models/gemini-2.5-flash is not found for key=AIzaSyDummyKeyValue123' } });
+  const msg = geminiFehler({ status: 404, text });
+  assert.match(msg, /nicht verfügbar/);
+  assert.match(msg, /gemini-3\.5-flash-lite/);
+  assert.match(msg, /HTTP 404/);
+  assert.match(msg, /not found/);
+  assert.doesNotMatch(msg, /AIzaSyDummyKeyValue123/);
+  const andere = geminiFehler({ status: 400, text: JSON.stringify({ error: { message: 'Invalid JSON payload' } }) });
+  assert.match(andere, /HTTP 400/);
+  assert.match(andere, /Invalid JSON payload/);
 });
