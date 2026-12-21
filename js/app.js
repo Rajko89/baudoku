@@ -1,6 +1,7 @@
 // Baudoku – Hauptanwendung (Views, Router)
 import * as db from './db.js';
-import { $, $$, esc, uid, fmtDate, noteStamp, fmtNum, fmtCoord, fmtBytes, isoDate, parseNum, toast, modal, confirmDlg, loadImg, canvasToBlob, downloadBlob, shareOrDownload, shareOrDownloadMany, safeName, HEADER_COLORS } from './util.js';
+import { $, $$, esc, uid, fmtDate, noteStamp, fmtNum, fmtCoord, fmtBytes, isoDate, parseNum, formelPruefung, toast, modal, confirmDlg, loadImg, canvasToBlob, downloadBlob, shareOrDownload, shareOrDownloadMany, safeName, HEADER_COLORS } from './util.js';
+import { bindeDiktat } from './diktat.js';
 import { startGeo, stopGeo, getFix, onGeo, geoState, reverseGeocode, processImage, liveCamera, photoWhen } from './media.js';
 import { readExif } from './exif.js';
 import { emptyMeasure, measureValue, planeSummary } from './geom.js';
@@ -20,7 +21,7 @@ import { ladeKiEinstellungen, speichereKiEinstellungen, loescheKiSchluessel, KI_
 import { sichtbareProjekte, istArchiv } from './archiv.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.10.6';
+const APP_VERSION = 'baudoku-v1.10.7';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -97,7 +98,7 @@ function projektKarte(p, c, cover, { wiederherstellen = false } = {}) {
         <div class="meta"><div class="t">${esc(p.name)}</div><div class="small">${esc([p.kunde, p.adresse].filter(Boolean).join(' · ') || '–')}</div>
         <div class="small">${p.bvnr ? 'BV ' + esc(p.bvnr) + ' · ' : ''}${fmtDate(p.datum)} · 📷 ${c.p} · 📝 ${c.n}</div></div>
         ${menu}
-        ${wiederherstellen ? '' : `<button type="button" class="btn danger del" data-del-project="${esc(p.id)}" aria-label="Projekt ${esc(p.name)} löschen">Löschen</button>`}</div>`;
+        </div>`;
 }
 async function viewList() {
   const projects = (await db.all('projects')).sort((a, b) => (b.updated || 0) - (a.updated || 0));
@@ -143,7 +144,8 @@ function projektZaehler(photos, notes) {
 }
 async function projektMenu(id) {
   const p = await db.get('projects', id); if (!p) return;
-  const wahl = await modal({ title: p.name, stack: true, buttons: [{ label: 'Archivieren', value: 'archiv', cls: 'primary' }, { label: 'Abbrechen', value: null }] });
+  const wahl = await modal({ title: p.name, stack: true, buttons: [{ label: 'Archivieren', value: 'archiv', cls: 'primary' }, { label: 'Löschen', value: 'loeschen', cls: 'danger' }, { label: 'Abbrechen', value: null }] });
+  if (wahl === 'loeschen') return deleteProjectFlow(id);
   if (wahl !== 'archiv') return;
   await projektArchiv(id, true);
 }
@@ -313,7 +315,8 @@ async function viewProject(pid, tab, q) {
   photos.sort((a, b) => a.time - b.time || a.created - b.created); notes.sort((a, b) => b.created - a.created); am.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const no = new Map(photos.map((x, i) => [x.id, i + 1]));
   const drawnPhotos = photos.filter((p) => p.markup?.doc || (p.markup?.strokes || []).length).length;
-  const tabs = [['photos', '📷', 'Fotos', photos.length], ['notes', '📝', 'Notizen', notes.length], ['aufmass', '📐', 'Aufmaß', am.length], ['sketches', '✏️', 'Skizze', drawnPhotos + sheets.length + sketches.length], ['export', '📄', 'Export', '']];
+  const fotoSkizzen = photos.filter((p) => p.markup?.doc || (p.markup?.strokes || []).length);
+  const tabs = [['photos', '📷', 'Fotos', photos.length], ['notes', '📝', 'Notizen', notes.length], ['aufmass', '📐', 'Aufmaß', am.length], ['sketches', '✏️', 'Skizze', fotoSkizzen.length + sheets.length + sketches.length], ['export', '📄', 'Export', '']];
   APP.innerHTML = header(p.name, { back: istArchiv(p) ? '#/archiv' : '#/', sub: [p.kunde, p.adresse].filter(Boolean).join(' · ') || (p.bvnr ? 'BV ' + p.bvnr : ''), right: `<button class="ib" data-nav="#/p/${pid}/edit" aria-label="Bearbeiten">✎</button>` }) +
     `<main id="tab"></main><nav class="tabs">${tabs.map(([k, i, l, c]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}"><span>${i}</span>${l}${c !== '' ? ` (${c})` : ''}</button>`).join('')}</nav>`;
   $$('.tabs button').forEach(b => b.onclick = () => history.replaceState(null, '', `#/p/${pid}?tab=${b.dataset.tab}`) || route());
@@ -415,7 +418,8 @@ async function viewProject(pid, tab, q) {
       <p class="small">Feste Liste für dieses Dach. Leere Felder sind noch offen und werden automatisch gespeichert.</p>
       ${felder}</section>
       <h3 class="sec">Notizen</h3>
-      <div class="card"><textarea class="inp" id="nt" placeholder="Notiz eingeben … (Tipp: Mikrofon der Tastatur zum Diktieren)"></textarea>
+      <div class="card"><textarea class="inp" id="nt" placeholder="Notiz eingeben …"></textarea>
+      <button type="button" class="btn block diktat" id="ntMic" aria-pressed="false" style="margin-top:8px">Mikrofon</button>
       <select class="inp" id="nph" style="margin-top:8px">${opts}</select>
       <button class="btn primary block" id="nsave" style="margin-top:8px">Notiz speichern</button></div>
       <div id="nlist">${notes.map(n => { const ph = photos.find(x => x.id === n.photoId);
@@ -434,6 +438,7 @@ async function viewProject(pid, tab, q) {
       fresh.updated = Date.now();
       await db.put('projects', fresh);
     };
+    bindeDiktat($('#ntMic'), $('#nt'), (text) => toast(text, 4200));
     $('#gebaeude').addEventListener('input', () => {
       clearTimeout(gebTimer);
       gebTimer = setTimeout(() => { speichereGebaeude().catch(() => {}); }, 250);
@@ -452,10 +457,11 @@ async function viewProject(pid, tab, q) {
     };
     $$('[data-edit]').forEach(b => b.onclick = async () => {
       const n = notes.find(x => x.id === b.dataset.edit);
-      const r = await modal({ title: 'Notiz bearbeiten', fields: [{ name: 'text', label: 'Text', type: 'textarea', value: n.text }, { name: 'photoId', label: 'Foto', type: 'select', value: n.photoId || '', options: [{ value: '', label: '– kein Foto –' }, ...photos.map((x, i) => ({ value: x.id, label: `Foto ${i + 1}${x.caption ? ': ' + x.caption.slice(0, 40) : ''}` }))] }],
-        buttons: [{ label: 'Löschen', value: 'del', cls: 'danger' }, { label: 'Abbrechen', value: null }, { label: 'Speichern', value: 'ok', cls: 'primary' }] });
-      if (r === 'del') { if (await confirmDlg('Notiz löschen?', n.text.slice(0, 80))) { await db.del('notes', n.id); reload(); } return; }
-      if (r) { n.text = r.text.trim(); n.photoId = r.photoId || null; n.updated = Date.now(); await db.put('notes', n); reload(); }
+      const r = await modal({ title: 'Notiz bearbeiten', html: '<button type="button" class="btn block diktat" id="noteMic" aria-pressed="false">Mikrofon</button>', fields: [{ name: 'text', label: 'Text', type: 'textarea', value: n.text }, { name: 'photoId', label: 'Foto', type: 'select', value: n.photoId || '', options: [{ value: '', label: '– kein Foto –' }, ...photos.map((x, i) => ({ value: x.id, label: `Foto ${i + 1}${x.caption ? ': ' + x.caption.slice(0, 40) : ''}` }))] }],
+        buttons: [{ label: 'Löschen', value: 'del', cls: 'danger' }, { label: 'Abbrechen', value: null }, { label: 'Speichern', value: 'ok', cls: 'primary' }],
+        onOpen: (form) => bindeDiktat(form.querySelector('#noteMic'), form.elements.text, (text) => toast(text, 4200)) });
+      if (r === 'del') { if (await confirmDlg('Notiz löschen?', n.text.slice(0, 80))) { await db.del('notes', n.id); toast('Notiz gelöscht'); reload(); } return; }
+      if (r) { n.text = r.text.trim(); n.photoId = r.photoId || null; n.updated = Date.now(); await db.put('notes', n); toast('Notiz gespeichert'); reload(); }
     });
   }
 
@@ -464,10 +470,10 @@ async function viewProject(pid, tab, q) {
     const row = (r, i) => { const ph = photos.find(x => x.id === r.photoId); const it = ph?.measure?.items?.find(x => x.id === r.itemId);
       return `<div class="am-row" data-id="${r.id}"><input class="inp" data-k="pos" value="${esc(r.pos)}" aria-label="Position">
       <input class="inp" data-k="bez" value="${esc(r.bez)}" placeholder="Bezeichnung" aria-label="Bezeichnung">
-      <div class="l2"><input class="inp" data-k="menge" inputmode="decimal" value="${esc(r.expr ?? (r.menge != null && r.menge !== '' ? fmtNum(r.menge, 2) : ''))}" placeholder="Menge (z. B. 12,5*2)" aria-label="Menge">
+      <div class="l2"><input class="inp" data-k="menge" inputmode="decimal" value="${esc(r.expr ?? (r.menge != null && r.menge !== '' ? fmtNum(r.menge, 2) : ''))}" placeholder="Menge (z. B. 2*4,5+1,2)" aria-label="Menge">
       <input class="inp" data-k="einheit" list="units" value="${esc(r.einheit)}" placeholder="Einheit" aria-label="Einheit">
       <button class="ib" data-mv="-1" aria-label="nach oben">↑</button><button class="ib" data-mv="1" aria-label="nach unten">↓</button><button class="ib" data-del aria-label="Löschen">🗑</button></div>
-      <div class="src">= <b data-res>${r.menge != null && r.menge !== '' ? fmtNum(r.menge, 2) : '–'}</b> ${esc(r.einheit || '')}${ph ? ` · aus <a href="#/measure/${ph.id}">Foto ${no.get(ph.id)}${it ? ' – ' + esc(it.name) : ''}</a>${r.ca ? ' · ca.' : ''}${r.manual ? ' (manuell geändert)' : ''}` : ''}${r.sketchId ? ` · <a href="#/sketch/${r.sketchId}">Skizze${r.calc?.faceLabel ? ' ' + esc(r.calc.faceLabel) : ''}</a>` : ''}${String(r.einheit || '').trim() === 'm²' && r.menge != null && r.menge !== '' && isFinite(+r.menge) ? ` · <label class="chk" style="display:inline-flex;min-height:0"><input type="checkbox" data-pick value="${esc(r.id)}"> zur Auswahl</label>` : ''}</div>
+      <div class="src">= <b data-res>${r.menge != null && r.menge !== '' ? fmtNum(r.menge, 2) : '–'}</b> ${esc(r.einheit || '')}<span class="formel-fehler" data-fehler hidden></span>${ph ? ` · aus <a href="#/measure/${ph.id}">Foto ${no.get(ph.id)}${it ? ' – ' + esc(it.name) : ''}</a>${r.ca ? ' · ca.' : ''}${r.manual ? ' (manuell geändert)' : ''}` : ''}${r.sketchId ? ` · <a href="#/sketch/${r.sketchId}">Skizze${r.calc?.faceLabel ? ' ' + esc(r.calc.faceLabel) : ''}</a>` : ''}${String(r.einheit || '').trim() === 'm²' && r.menge != null && r.menge !== '' && isFinite(+r.menge) ? ` · <label class="chk" style="display:inline-flex;min-height:0"><input type="checkbox" data-pick value="${esc(r.id)}"> zur Auswahl</label>` : ''}</div>
       ${r.calc ? `<pre class="calc">${esc(formatCalcText({ pos: r.pos, name: r.bez, calc: r.calc }))}</pre>` : ''}</div>`; };
     const sums = partSummary(am);
     const sumHtml = sums.length ? `<section class="part-sum"><h3>Zusammenfassung nach Bauteil</h3>${sums.map((s) => `<p>${esc(s.text)}</p>`).join('')}</section>` : '';
@@ -481,7 +487,14 @@ async function viewProject(pid, tab, q) {
       <p class="small" style="margin-top:12px">Einzelmaße werden nicht zu einer pauschalen Summe addiert. Eine Gesamtfläche entsteht nur aus angehakten, fachlich gleichen m²-Flächen. Rechenausdrücke wie <code>2*4,5+1,2</code> sind möglich.</p>`;
     $('#amAdd').onclick = async () => { const n = am.length + 1; await db.put('aufmass', { id: uid(), projectId: pid, order: Date.now(), pos: String(n).padStart(2, '0'), bez: '', menge: null, expr: '', einheit: 'm²' }); reload(); };
     $('#amSketch').onclick = () => sketchImport(pid, photos, reload);
-    $('#openSketch').onclick = () => go(`#/p/${pid}?tab=sketches`);
+    $('#openSketch').onclick = async () => {
+      const vorhanden = (await db.byProject('sheets', pid)).find((s) => s.aufmassPos);
+      if (vorhanden) return go(`#/sheet/${vorhanden.id}`);
+      const sheet = { id: uid(), projectId: pid, created: Date.now(), updated: Date.now(), title: 'Flächenskizze', width: 1000, height: 1400, strokes: [], aufmassPos: true };
+      await db.put('sheets', sheet);
+      await touchProject(pid);
+      go(`#/sheet/${sheet.id}`);
+    };
     $('#amSum').onclick = async () => {
       const ids = new Set([...T.querySelectorAll('[data-pick]:checked')].map(el => el.value));
       const sel = am.filter(r => ids.has(r.id));
@@ -491,10 +504,36 @@ async function viewProject(pid, tab, q) {
       await db.put('aufmass', { id: uid(), projectId: pid, order: Date.now(), pos: String(n).padStart(2, '0'), bez: 'Gesamtfläche Auswahl', menge: calc.result, expr: fmtNum(calc.result, 2), einheit: 'm²', manual: false, calc });
       toast('Gesamtfläche angelegt'); reload();
     };
+    const zeigeFormel = (el) => {
+      const box = el.closest('.am-row');
+      const pruef = formelPruefung(el.value);
+      const res = box.querySelector('[data-res]');
+      const fehler = box.querySelector('[data-fehler]');
+      el.classList.toggle('ungueltig', !pruef.ok);
+      if (!pruef.ok) {
+        res.textContent = '–';
+        fehler.hidden = false;
+        fehler.textContent = pruef.text;
+        return false;
+      }
+      fehler.hidden = true;
+      fehler.textContent = '';
+      res.textContent = pruef.leer ? '–' : fmtNum(pruef.wert, 2);
+      return true;
+    };
+    $('#amlist').addEventListener('input', (e) => {
+      const el = e.target.closest('[data-k="menge"]');
+      if (el) zeigeFormel(el);
+    });
     $('#amlist').addEventListener('change', async e => {
       const el = e.target.closest('[data-k]'); if (!el) return; const box = el.closest('.am-row'); const r = am.find(x => x.id === box.dataset.id);
       const k = el.dataset.k;
-      if (k === 'menge') { const v = el.value.trim(); const n = parseNum(v); if (v && !isFinite(n)) { toast('Menge ungültig'); el.focus(); return; } r.expr = v; r.menge = v ? n : null; if (r.photoId || r.faceId) r.manual = true; box.querySelector('[data-res]').textContent = v ? fmtNum(n, 2) : '–'; }
+      if (k === 'menge') {
+        const v = el.value.trim();
+        if (!zeigeFormel(el)) { el.focus(); return; }
+        const pruef = formelPruefung(v);
+        r.expr = v; r.menge = v ? pruef.wert : null; if (r.photoId || r.faceId) r.manual = true;
+      }
       else r[k] = el.value.trim();
       await db.put('aufmass', r);
       await resyncProjectSketches(pid);
@@ -520,6 +559,7 @@ async function viewProject(pid, tab, q) {
       <div id="copyBox"></div>
       <p class="small">Freie Skizze (leeres Blatt) und Zeichnen auf einem Foto nutzen denselben Editor. Eine übernommene Skizze ist eine eigene Kopie.</p>
       <div id="sheetList" style="margin-top:10px">${sheets.map(s => `<div class="card" style="display:flex;align-items:center;gap:8px"><div class="meta" style="flex:1" data-nav="#/sheet/${s.id}"><div class="t">${esc(s.title || 'Freie Skizze')}</div><div class="small">${s.aufmass ? 'Aufmaß · ' : ''}${(s.doc?.edges || []).length ? `${s.doc.edges.length} Linien` : `${(s.strokes || []).length} Striche`}</div></div>${s.aufmass ? `<button type="button" class="btn sm" data-nav="#/aufmass3d/${s.id}">3D</button>` : ''}<button type="button" class="btn danger del" data-del-sheet="${s.id}">Löschen</button></div>`).join('') || '<p class="small">Noch kein leeres Blatt.</p>'}
+      ${fotoSkizzen.map((p) => `<div class="card" data-nav="#/draw/${p.id}"><div class="meta"><div class="t">${esc(p.caption || 'Foto-Skizze')}</div><div class="small">Foto-Skizze</div></div></div>`).join('')}
       <h3 class="sec">Flächenskizze</h3>
       <div id="skList">${sketches.map(s => `<div class="card" data-nav="#/sketch/${s.id}"><div class="meta"><div class="t">${esc(s.title || 'Flächenskizze')}</div><div class="small">${(s.faces || []).length} Flächen · ${(s.edges || []).length} Kanten</div></div></div>`).join('') || '<p class="small">Keine ältere Flächenskizze.</p>'}</div>`;
     $('#editPhotos').onclick = () => go(`#/p/${pid}?tab=photos`);
@@ -586,7 +626,8 @@ function showFileActions(el, blob, name, title) {
     <p class="small">Teilen öffnet das Menü des Handys (Google Drive, Mail, WhatsApp …), wenn der Browser diese Datei teilen kann. Sonst startet der Download.</p>`;
   el.querySelector('[data-act="share"]').onclick = async () => {
     const r = await shareOrDownload(blob, name, title);
-    if (r === 'shared') toast('Datei geteilt');
+    if (r === 'shared') toast('Teilen geöffnet');
+    else if (r === 'unavailable') toast('Teilen auf diesem Gerät nicht möglich, Datei wurde heruntergeladen');
     else if (r === 'download') toast('Download gestartet');
   };
   el.querySelector('[data-act="download"]').onclick = () => { downloadBlob(blob, name); toast('Download gestartet'); };
@@ -633,6 +674,7 @@ async function viewPhoto(id) {
     <button class="btn primary block" id="drawOpen" style="margin-top:8px">✎ Zeichnen${ph.markup?.strokes?.length ? ` (${ph.markup.strokes.length})` : ''}</button>
     <div class="row" style="margin:8px 0"><button class="btn sm" data-v="stamped">Mit Stempel</button><button class="btn sm" data-v="original">Original</button></div>
     <label class="f">Bildbeschreibung<textarea class="inp" id="cap" style="min-height:70px" placeholder="z. B. Kehle Nordseite, Ziegel gebrochen">${esc(ohneQuellenhinweis(ph.caption))}</textarea></label>
+    <button type="button" class="btn block diktat" id="capMic" aria-pressed="false">Mikrofon</button>
     <button class="btn primary block" id="bPlane" data-nav="#/measure/${id}?tool=persp" style="min-height:54px">Fläche messen</button>
     <div class="grid2" style="margin-top:8px"><button class="btn primary" data-nav="#/measure/${id}">📐 Aufmaß${items.length ? ` (${items.length})` : ''}</button><button class="btn" data-nav="#/p/${ph.projectId}?tab=notes&photo=${id}">📝 Notiz</button></div>
     <div class="card" style="margin-top:10px"><div class="kv"><b>Aufnahme</b><span>${photoWhen(ph, await settings(), true)}${ph.timeKind === 'import' ? ' (Importzeit)' : ph.timeKind === 'exif' ? ' (Bilddatum)' : ph.source === 'gallery' ? ' (aus Galerie)' : ''}</span>
@@ -643,6 +685,7 @@ async function viewPhoto(id) {
     <button class="btn" id="cover">⭐ Titelbild</button></div>
     <button class="btn danger block" id="delPh" style="margin-top:8px">🗑 Foto löschen</button></main>`;
   let capT; const capFeld = $('#cap'); if (!capFeld) return; capFeld.addEventListener('input', e => { clearTimeout(capT); capT = setTimeout(async () => { ph.caption = e.target.value; await db.put('photos', ph); }, 400); });
+  bindeDiktat($('#capMic'), capFeld, (text) => toast(text, 4200));
   let deleted = false;
   cleanup.push(() => { clearTimeout(capT); if (deleted) return; const v = $('#cap')?.value; if (v != null && v !== ph.caption) { ph.caption = v; db.put('photos', ph); } });
   $$('[data-v]').forEach(b => b.onclick = () => { $('#pimg').src = url(ph[b.dataset.v]); });
@@ -653,7 +696,8 @@ async function viewPhoto(id) {
   const bild = ph.stamped || ph.original;
   $('#sharePh').onclick = async () => {
     const r = await shareOrDownload(bild, dateiname, p?.name || 'Foto');
-    if (r === 'shared') toast('Foto geteilt');
+    if (r === 'shared') toast('Teilen geöffnet');
+    else if (r === 'unavailable') toast('Teilen auf diesem Gerät nicht möglich, Datei wurde heruntergeladen');
     else if (r === 'download') toast('Download gestartet');
   };
   $('#dl').onclick = () => { downloadBlob(bild, dateiname); toast('Download gestartet'); };
@@ -927,7 +971,7 @@ async function viewSettings() {
     <button class="btn primary block" type="submit">Speichern</button></form>
     ${kiEinstellungenHtml()}
     <div class="card"><h3 style="margin:0 0 8px">Datensicherung</h3><p class="small">Alle Daten liegen nur auf diesem Gerät. Regelmäßig sichern!</p>
-    <div class="grid2"><button class="btn" id="bakAll">💾 Alles sichern</button><button class="btn" id="imp">📥 Importieren</button></div>
+    <div class="grid2"><button class="btn" id="bakAll">Alles sichern</button><button class="btn" id="imp">Importieren</button></div>
     <div id="bakOut" style="margin-top:10px"></div></div>
     <div class="card"><h3 style="margin:0 0 8px">App</h3><p class="small">Speicher: ${esc(est || 'unbekannt')}${persisted ? ' · dauerhaft' : ''}<br>
     ${ios ? 'Installieren: in Safari „Teilen“ → „Zum Home-Bildschirm“.' : 'Installieren: Browser-Menü → „App installieren“ / „Zum Startbildschirm hinzufügen“.'}<br>
@@ -1028,7 +1072,7 @@ async function copySketchFlow(pid) {
 async function viewKataster(pid) {
   const project = await db.get('projects', pid); if (!project) return go('#/');
   APP.innerHTML = header('Kataster', { back: `#/p/${pid}?tab=sketches` }) + `<main>
-    <div class="card"><p>Gebäudeumriss aus dem amtlichen Liegenschaftskataster, ohne Maße. Dazu das Luftbild, wenn es angehakt ist. Das Bundesland ergibt sich aus der Adresse.</p>
+    <div class="card"><p>Gebäudeumriss aus dem amtlichen Liegenschaftskataster. Maße können optional als Näherung eingetragen werden. Dazu das Luftbild, wenn es angehakt ist. Das Bundesland ergibt sich aus der Adresse.</p>
       <label class="f">Straße<input id="kStr" autocomplete="off" placeholder="Straße"></label>
       <div class="grid2"><label class="f">Hausnr.<input id="kNr" autocomplete="off" inputmode="text" placeholder="14"></label><label class="f">PLZ<input id="kPlz" autocomplete="off" inputmode="numeric" placeholder="33605"></label></div>
       <label class="f">Ort<input id="kOrt" autocomplete="off" placeholder="Ort"></label>
@@ -1036,8 +1080,10 @@ async function viewKataster(pid) {
       <label class="chk"><input type="checkbox" id="kUmriss" checked> Gebäudeumriss auf dem Luftbild</label>
       <label class="chk"><input type="checkbox" id="kNachbarn"> Nachbargebäude in der Skizze</label>
       <label class="chk"><input type="checkbox" id="kFlur"> Flurstücksgrenzen in der Skizze</label>
+      <label class="chk"><input type="checkbox" id="kMasse"> Maße automatisch eintragen</label>
       <button class="btn primary block" id="kSuch" style="margin-top:8px">Adresse suchen</button>
       <p class="small" id="kMsg"></p>
+      <button type="button" class="btn block" id="kRetry" hidden>Erneut versuchen</button>
       <div id="kHits"></div>
       <canvas id="kPreview" width="900" height="900" style="width:100%;height:auto;background:#e7eef5;border-radius:12px;margin-top:8px" hidden></canvas>
       <button class="btn primary block" id="kTake" style="margin-top:8px" disabled>Skizze anlegen</button>
@@ -1047,7 +1093,11 @@ async function viewKataster(pid) {
   let gewaehlt = null;
   let umfeld = { gebaeude: [], flurstuecke: [] };
   let aktuellesLand = null;
-  const setMsg = (t) => { msg.textContent = t || ''; };
+  const setMsg = (t) => {
+    msg.textContent = t || '';
+    const retry = $('#kRetry');
+    if (retry) retry.hidden = !/nicht erreichbar|Dienst/.test(t || '');
+  };
   const landDerWahl = () => (gewaehlt?.land?.code && gewaehlt.land.code !== 'NW' ? gewaehlt.land : null);
   const preview = () => {
     const c = $('#kPreview');
@@ -1120,6 +1170,7 @@ async function viewKataster(pid) {
     $('#kTake').textContent = 'Luftbild anlegen';
     setMsg(text);
   }
+  $('#kRetry').onclick = () => $('#kSuch').click();
   $('#kSuch').onclick = async () => {
     const street = $('#kStr').value.trim(), nr = $('#kNr').value.trim(), ort = $('#kOrt').value.trim(), plz = $('#kPlz').value.trim();
     gewaehlt = null; treffer = []; aktuellesLand = null; $('#kHits').innerHTML = ''; $('#kTake').disabled = true; $('#kTake').textContent = 'Skizze anlegen'; $('#kPreview').hidden = true;
@@ -1173,8 +1224,10 @@ async function viewKataster(pid) {
     const extras = [];
     if ($('#kNachbarn').checked) for (const g of umfeld.gebaeude) if (g.oid !== gewaehlt.oid) for (const r of g.rings) extras.push({ ring: r.ring, color: '#8ec8f5', dash: false });
     if ($('#kFlur').checked) for (const f of umfeld.flurstuecke) for (const r of f.rings) extras.push({ ring: r.ring, color: '#9aa5b1', dash: true });
-    const blank = grundrissDokument({ main, holes, extras, adresse, measured: false, attribution: land?.attribution || '' });
-    const sheet = { id: uid(), projectId: pid, created: Date.now(), updated: Date.now(), title: `${adresse} blanko`, width: 1400, height: 1400, doc: blank, strokes: legacyStrokes(blank), nord: true };
+    const mitMassen = !!$('#kMasse')?.checked;
+    const blank = grundrissDokument({ main, holes, extras, adresse, measured: mitMassen, attribution: land?.attribution || '' });
+    if (mitMassen) blank.katasterNaeherung = true;
+    const sheet = { id: uid(), projectId: pid, created: Date.now(), updated: Date.now(), title: mitMassen ? `${adresse} mit Näherungsmaßen` : `${adresse} blanko`, width: 1400, height: 1400, doc: blank, strokes: legacyStrokes(blank), nord: true, quelle: mitMassen ? 'Näherungswerte aus Kataster – vor Ort nachmessen' : '' };
     await db.put('sheets', sheet);
     let luftHinweis = '';
     if ($('#kLuft').checked && (!land || land.dop)) {
@@ -1303,8 +1356,33 @@ async function viewAufmassBlatt(pid, formId, q) {
   cleanup.push(() => modell?.destroy());
   $('#tabAufmass').onclick = () => zeige3d(false);
   $('#tab3d').onclick = () => zeige3d(true);
+  const warnung = (text) => {
+    let el = $('#aufWarn');
+    if (!el) {
+      el = document.createElement('p');
+      el.id = 'aufWarn';
+      el.className = 'warn';
+      $('#aufmassblatt')?.prepend(el);
+    }
+    el.hidden = !text;
+    el.textContent = text || '';
+  };
+  const ungueltig = (eingabe) => {
+    for (const f of aufmassFelder(formId)) {
+      const roh = String(eingabe[f.key] ?? '').trim();
+      if (!roh) continue;
+      const n = parseNum(roh);
+      if (!Number.isFinite(n)) return `${f.label}: Bitte eine Zahl eintragen.`;
+      if (f.key === 'ueberstand' && n < 0) return 'Dachüberstand darf nicht negativ sein.';
+      if (f.key !== 'ueberstand' && n <= 0) return `${f.label} muss größer als 0 sein.`;
+    }
+    return '';
+  };
   const aktualisieren = async (quelle) => {
     const eingabe = aufmassLesen(form);
+    const fehler = ungueltig(eingabe);
+    if (fehler) { warnung(fehler); return; }
+    warnung('');
     if (quelle && !manuell.includes(quelle)) manuell.push(quelle);
     stand = ergaenzeAufmass(formId, eingabe, manuell);
     for (const f of aufmassFelder(formId)) {
@@ -1325,11 +1403,13 @@ async function viewAufmassBlatt(pid, formId, q) {
     const name = e.target?.name;
     const f = aufmassFelder(formId).find((x) => x.key === name);
     if (!f || stand.werte[f.key] == null) return;
+    if ($('#aufWarn') && !$('#aufWarn').hidden) return;
     e.target.value = komma(stand.werte[f.key], f.unit === '°' ? 1 : 2);
   });
   $('#aufmassblatt').onsubmit = async (e) => {
     e.preventDefault();
     await aktualisieren();
+    if ($('#aufWarn') && !$('#aufWarn').hidden) return;
     const z = aufmassZeichnung(formId, stand.werte, manuell);
     if (!z?.vollstaendig) return toast('Die Skizze konnte nicht erzeugt werden');
     const alt = sheetId ? await db.get('sheets', sheetId) : null;

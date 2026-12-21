@@ -11,8 +11,13 @@ function len(a) { return Math.hypot(a.x, a.y, a.z) || 1; }
 function norm(a) { const l = len(a); return v(a.x / l, a.y / l, a.z / l); }
 
 function face(pts, art) {
-  const n = pts.length >= 3 ? norm(cross(sub(pts[1], pts[0]), sub(pts[2], pts[0]))) : v(0, 0, 1);
-  return { pts, art, n };
+  let punkte = pts;
+  let n = punkte.length >= 3 ? norm(cross(sub(punkte[1], punkte[0]), sub(punkte[2], punkte[0]))) : v(0, 0, 1);
+  if ((art === 'dach' || art === 'giebel') && n.z < 0) {
+    punkte = [...punkte].reverse();
+    n = norm(cross(sub(punkte[1], punkte[0]), sub(punkte[2], punkte[0])));
+  }
+  return { pts: punkte, art, n };
 }
 
 function wand(a, b, h) {
@@ -42,12 +47,12 @@ function lWaende(L, B, S, T, H) {
 }
 
 function sattelDach(L, B, H, rise, U) {
-  const zT = H - (U ? rise * (U / (B / 2 || 1)) * 0.15 : 0);
+  const zT = H;
   const y0 = -U, y1 = B + U, x0 = -U, x1 = L + U;
   const firstZ = H + rise;
   const links = [
     face([v(x0, y0, zT), v(x1, y0, zT), v(x1, B / 2, firstZ), v(x0, B / 2, firstZ)], 'dach'),
-    face([v(x0, y1, zT), v(x0, B / 2, firstZ), v(x1, B / 2, firstZ), v(x1, y1, zT)], 'dach'),
+    face([v(x0, y1, zT), v(x1, y1, zT), v(x1, B / 2, firstZ), v(x0, B / 2, firstZ)], 'dach'),
   ];
   const giebel = [
     face([v(0, 0, H), v(0, B, H), v(0, B / 2, firstZ)], 'giebel'),
@@ -311,9 +316,9 @@ export function maleModell(ctx, modell, cam, w, h) {
   const flaechen = modell.faces.map((f) => {
     const pts = f.pts.map((p) => proj(p));
     const depth = pts.reduce((s, p) => s + p.d, 0) / pts.length;
-    const n = kameraPunktVon(modell, cam, v(f.n.x + mitte.x, f.n.y + mitte.y, f.n.z + mitte.z));
+    const n = kameraPunktVon(modell, { ...cam, panX: 0, panY: 0 }, v(f.n.x + mitte.x, f.n.y + mitte.y, f.n.z + mitte.z));
     const nn = norm(v(n.x, n.y, n.z));
-    const hell = 0.35 + 0.65 * Math.max(0, nn.x * licht.x + nn.z * licht.z + (-nn.y) * 0.25);
+    const hell = 0.42 + 0.58 * Math.max(0, Math.abs(nn.x * licht.x + nn.z * licht.z) + Math.max(0, -nn.y) * 0.2);
     return { pts, depth, art: f.art, hell };
   }).sort((a, b) => b.depth - a.depth);
   for (const f of flaechen) {

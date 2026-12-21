@@ -125,9 +125,17 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
       if (sh.quelle && !istQuellenhinweis(sh.quelle)) txt(sh.quelle, 8.5, 'italic', GREY);
       else if (leer && !sh.nord) txt('Freie Skizze, leeres Blatt.', 8.5, 'italic', GREY);
       if (sh.nord) txt('Norden ist oben.', 8.5, 'italic', GREY);
-      if (!drawn.skipFaces) for (const cyc of findCycles(drawn)) {
-        const ev = evaluateCycle(drawn, cyc.nodes);
-        ev.steps.forEach((line) => { if (line && line !== 'Maße fehlen') txt(line, 10); });
+      if (!drawn.skipFaces) {
+        let flaecheNr = 0;
+        for (const cyc of findCycles(drawn)) {
+          const ev = evaluateCycle(drawn, cyc.nodes);
+          flaecheNr += 1;
+          ev.steps.forEach((line, i) => {
+            if (!line || line === 'Maße fehlen') return;
+            if (i === 0) txt('Dachfläche ' + flaecheNr, 10);
+            else txt(line, 10);
+          });
+        }
       }
       await fuegeAufmass3dEin(sh);
     }

@@ -1,6 +1,7 @@
 // Aufmaß-Blatt: Dachmaße eintragen, abgeleitete Werte vorschlagen, 2D-Skizze erzeugen.
 import { parseNum, fmtNum } from './util.js';
 import { dachZeichnung, dachVorschau } from './dachformen.js';
+import { flaecheAusSparren, sattelGesamt, sparrenAusLauf } from './dach-rechnen.js';
 import { evaluateFaces, findCycles, nodeById, splitEdgeAtMany } from './plan.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -112,9 +113,7 @@ function neigungAusSparren(sparren, lauf, ueberstand) {
 }
 
 function sparrenAusNeigung(neigung, lauf, ueberstand) {
-  const c = Math.cos(rad(neigung));
-  if (!(c > 0.05)) return null;
-  return r2((lauf + (ueberstand || 0)) / c);
+  return sparrenAusLauf(lauf, neigung, ueberstand);
 }
 
 function anstieg(lauf, neigung) {
@@ -251,8 +250,8 @@ export function ergaenzeAufmass(formId, eingabe = {}, manuell = []) {
 
   const spar = werte.sparren ?? sparren ?? lauf;
   let dach = 0;
-  if (formId === 'satteldach' || formId === 'mansard') dach = 2 * (lang + 2 * ue) * spar;
-  else if (formId === 'pultdach') dach = (lang + 2 * ue) * spar;
+  if (formId === 'satteldach' || formId === 'mansard') dach = sattelGesamt(lang, spar) ?? 0;
+  else if (formId === 'pultdach') dach = flaecheAusSparren(lang, spar) ?? 0;
   else if (formId === 'walmdach') {
     const first = werte.first ?? Math.max(0.4, lang - breit);
     const trapez = ((lang + first) / 2) * spar;
@@ -352,6 +351,47 @@ function planFlaechen(doc) {
   return doc;
 }
 
+function regelFlaeche(doc, regel) {
+  if (regel.art === 'plan') return +regel.area || 0;
+  const kanten = (regel.kanten || []).map((id) => (doc.edges || []).find((e) => e.id === id)).filter(Boolean);
+  const meter = (id) => kanten.find((e) => e.id === id)?.measure?.value || 0;
+  if (regel.art === 'dreieck') return meter(regel.basis) * (regel.hoehe || 0) / 2;
+  if (regel.art === 'trapez') {
+    const [a, b] = regel.basis || [];
+    return ((meter(a) + meter(b)) / 2) * (regel.hoehe || 0);
+  }
+  if (regel.art === 'rechteck' || regel.art === 'abzug') return meter(regel.breite) * (regel.hoehe || 0) - (regel.abzug || 0);
+  return +regel.area || 0;
+}
+
+function gleicheAufmassSkizze(doc, formId, werte) {
+  const spar = werte.sparren;
+  const lang = werte.trauflaenge;
+  if (spar > 0 && (formId === 'satteldach' || formId === 'mansard' || formId === 'pultdach' || formId === 'winkeldach' || formId === 'krueppelwalm')) {
+    for (const e of doc.edges || []) {
+      if (e.name === 'Ortgang' || e.name === 'Sparren') e.measure = { value: spar, unit: 'm' };
+    }
+  }
+  const seite = formId === 'pultdach' ? flaecheAusSparren(lang, spar) : sattelGesamt(lang, spar);
+  if ((formId === 'satteldach' || formId === 'mansard') && seite > 0 && (doc.regeln || []).length === 2) {
+    const halb = r2(seite / 2);
+    for (const regel of doc.regeln || []) regel.area = halb;
+  } else if (formId === 'pultdach' && seite > 0 && (doc.regeln || []).length === 1) {
+    for (const regel of doc.regeln || []) regel.area = seite;
+  } else if (werte.dachflaeche > 0 && (doc.regeln || []).length) {
+    const summe = doc.regeln.reduce((s, r) => s + regelFlaeche(doc, r), 0);
+    if (summe > 0) {
+      let rest = werte.dachflaeche;
+      doc.regeln = doc.regeln.map((regel, i) => {
+        const area = i === doc.regeln.length - 1 ? r2(rest) : r2(regelFlaeche(doc, regel) * werte.dachflaeche / summe);
+        rest = r2(rest - area);
+        return { art: 'plan', area, kanten: regel.kanten };
+      });
+    }
+  }
+  return doc;
+}
+
 export function aufmassZeichnung(formId, eingabe = {}, manuell = []) {
   const form = aufmassForm(formId);
   if (!form) return null;
@@ -359,6 +399,7 @@ export function aufmassZeichnung(formId, eingabe = {}, manuell = []) {
   const z = dachZeichnung(form.dachId, stand.masse);
   if (!z) return null;
   z.doc = planFlaechen(knotenAufKanten(z.doc));
+  z.doc = gleicheAufmassSkizze(z.doc, formId, stand.werte);
   z.doc.aufmass = { form: formId, werte: { ...stand.werte }, manuell: [...stand.manuell] };
   z.doc.dachform = { id: form.dachId, masse: stand.masse };
   const flaechen = evaluateFaces(z.doc);
