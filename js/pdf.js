@@ -11,6 +11,7 @@ import { importLegacyStrokes, evaluateCycle, findCycles, partSummary } from './p
 import { gebaeudeZeilen } from './gebaeude.js';
 import { computeFace, formatCalcText, scaleWarning } from './sketch-calc.js';
 import { aufmassForm, ergaenzeAufmass, kennzahlenText } from './aufmass-blatt.js';
+import { mengenListe, deZahl, ausrichtungText, berlinDatum } from './mengen.js';
 import { baueModell, renderModell, PDF_ANSICHTEN } from './aufmass-3d.js';
 
 const M = 15, PW = 210, PH = 297, CW = PW - 2 * M;
@@ -146,6 +147,7 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
     if (!daten?.form || !aufmassForm(daten.form)) return;
     const stand = ergaenzeAufmass(daten.form, daten.werte || {}, daten.manuell || []);
     const modell = baueModell(daten.form, stand.werte, stand.manuell, sh.doc || null);
+    if (modell) modell.ausrichtung = daten.ausrichtung || '';
     if (!modell) return;
     progress('3D-Modell ' + (sh.title || aufmassForm(daten.form).name));
     newPage();
@@ -172,6 +174,7 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
     y += 8;
     const formName = aufmassForm(daten.form).name;
     const zeilen = [['Dachform', formName], ...kennzahlenText(stand.kennzahlen)];
+    if (daten.ausrichtung) zeilen.push(['Dachausrichtung', ausrichtungText(daten.ausrichtung)]);
     zeilen.forEach(([label, wert]) => {
       need(7);
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...GREY); doc.text(label, M, y + 4);
@@ -271,6 +274,11 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
         }
         noteLines.forEach(l => { doc.text(l, M, ty); ty += 4.4; });
       }
+      const pinZeilen = fotoPinZeilen(p.id, sheets);
+      if (pinZeilen.length) {
+        doc.setTextColor(20, 24, 29); doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+        pinZeilen.forEach((line) => { doc.text(line, M, ty); ty += 4.4; });
+      }
       if (planeLines.length) {
         doc.setTextColor(20, 24, 29); doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
         planeLines.forEach(l => { doc.text(l, M, ty); ty += 4.4; });
@@ -331,6 +339,29 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
     }
   }
 
+  const mengen = mengenListe({ sheets, sketches, fotos: photos });
+  if (!mengen.leer) {
+    newPage(); h1('Mengen- & Stückliste');
+    mengen.zeilen.forEach((z) => {
+      const menge = z.einheit === 'Stück' ? String(z.menge) : deZahl(z.menge);
+      txt(`${z.kategorie}: ${z.name}  ${menge} ${z.einheit}`, 11);
+    });
+  }
+  if (project.unterschrift?.aktiv) {
+    need(48);
+    y += 4;
+    txt('Unterschrift', 12, 'bold');
+    const bild = project.unterschrift.bild;
+    if (bild) {
+      try { doc.addImage(bild, 'PNG', M, y, 70, 22); } catch { /* Linie bleibt */ }
+    }
+    y += 24;
+    doc.setDrawColor(31, 41, 51); doc.setLineWidth(0.3); doc.line(M, y, M + 70, y); y += 6;
+    const wer = [project.unterschrift.name, project.unterschrift.rolle].filter(Boolean).join(' · ');
+    if (wer) txt(wer, 10);
+    txt(berlinDatum(), 10, 'normal', GREY);
+  }
+
   /* Fußzeilen */
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) {
@@ -340,4 +371,14 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
     doc.text(`Seite ${i} von ${n}`, PW - M, PH - 7, { align: 'right' });
   }
   return doc.output('blob');
+}
+
+function fotoPinZeilen(photoId, sheets) {
+  const zeilen = [];
+  for (const sh of sheets || []) {
+    for (const s of sh.doc?.shapes || []) {
+      if (s.kind === 'fotopin' && s.photoId === photoId) zeilen.push(`Pin ${s.nr || ''} auf Skizze ${sh.title || 'Skizze'}`.replace(/\s+/g, ' ').trim());
+    }
+  }
+  return zeilen;
 }

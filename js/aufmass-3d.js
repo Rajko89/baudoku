@@ -1,5 +1,6 @@
 // Leichtes 3D-Gebäudemodell ohne externe Bibliothek. Canvas, offline nutzbar.
 import { ergaenzeAufmass, aufmassForm, zeichnungsMasse } from './aufmass-blatt.js';
+import { nordVektor, ausrichtungText } from './mengen.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 
@@ -696,6 +697,51 @@ export function maleModell(ctx, modell, cam, w, h) {
     ctx.lineTo(b.x, b.y);
     ctx.strokeStyle = k.art === 'first' || k.art === 'kehle' ? '#1c4f86' : k.art === 'ortgang' ? '#3d4a57' : k.art === 'traufe' ? '#4d5d6b' : '#1f2933';
     ctx.stroke();
+  }
+  maleKompass(ctx, modell, cam, w, h);
+}
+
+function maleKompass(ctx, modell, cam, w, h) {
+  const nord = nordVektor(modell?.ausrichtung);
+  if (!nord) return;
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+  const sx = nord.x * cy - nord.y * sy;
+  const sy2 = nord.x * sy + nord.y * cy;
+  const ang = Math.atan2(sx, -sy2);
+  const cx = w - Math.max(36, w * 0.08);
+  const cy0 = Math.max(36, h * 0.1);
+  const r = Math.max(16, Math.min(w, h) * 0.045);
+  ctx.save();
+  ctx.translate(cx, cy0);
+  ctx.beginPath();
+  ctx.arc(0, 0, r + 6, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,255,255,.92)';
+  ctx.fill();
+  ctx.strokeStyle = '#1f2933';
+  ctx.lineWidth = Math.max(1, w / 700);
+  ctx.stroke();
+  ctx.rotate(ang);
+  ctx.beginPath();
+  ctx.moveTo(0, -r);
+  ctx.lineTo(r * 0.38, r * 0.72);
+  ctx.lineTo(0, r * 0.38);
+  ctx.lineTo(-r * 0.38, r * 0.72);
+  ctx.closePath();
+  ctx.fillStyle = '#c92a2a';
+  ctx.fill();
+  ctx.rotate(-ang);
+  ctx.fillStyle = '#1f2933';
+  ctx.font = `700 ${Math.max(11, r * 0.7)}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('N', 0, -r - 10);
+  ctx.restore();
+  const label = ausrichtungText(modell.ausrichtung);
+  if (label && label !== 'Keine Angabe') {
+    ctx.font = `600 ${Math.max(11, w / 70)}px sans-serif`;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#1f2933';
+    ctx.fillText(label, cx + r + 6, cy0 + r + 16);
   }
 }
 

@@ -17,12 +17,13 @@ import { gebaeudeAus, GEBAEUDE_FELDER } from './gebaeude.js';
 import { DACHFORMEN, dachVorschau, dachZeichnung, dachform } from './dachformen.js';
 import { AUFMASS_FORMEN, aufmassForm, aufmassFelder, aufmassVorschau, ergaenzeAufmass, aufmassZeichnung, kennzahlenText, komma } from './aufmass-blatt.js';
 import { baueModell, mount3d } from './aufmass-3d.js';
+import { mengenListe, mengenCsv, DACHAUSRICHTUNG, ausrichtungText, berlinDatum, deZahl } from './mengen.js';
 
 import { ladeKiEinstellungen, speichereKiEinstellungen, loescheKiSchluessel, KI_MODELLE, KI_MODELL_STANDARD, KI_MAX_FOTOS, KI_TYPEN, flaechenListe, frageGemini, testeVerbindung, promptAufbauten, promptSkizze, parseAufbautenAntwort, parseSkizzeAntwort, zaehleTreffer, setzeAufbauten, grundskizzeAusKi, komprimiereBild, komprimierungFuer } from './ki.js';
 import { sichtbareProjekte, istArchiv } from './archiv.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.10.8';
+const APP_VERSION = 'baudoku-v1.10.9';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -478,7 +479,9 @@ async function viewProject(pid, tab, q) {
       ${r.calc ? `<pre class="calc">${esc(formatCalcText({ pos: r.pos, name: r.bez, calc: r.calc }))}</pre>` : ''}</div>`; };
     const sums = partSummary(am);
     const sumHtml = sums.length ? `<section class="part-sum"><h3>Zusammenfassung nach Bauteil</h3>${sums.map((s) => `<p>${esc(s.text)}</p>`).join('')}</section>` : '';
-    T.innerHTML = `${units}<div id="amlist">${am.map(row).join('') || '<div class="empty">Noch keine Positionen. Manuell anlegen, im Foto messen oder in der Skizze rechnen.</div>'}</div>
+    const mengen = mengenListe({ sheets, sketches, fotos: photos });
+    const mengenHtml = mengen.leer ? '' : `<section class="part-sum" id="mengenKarte"><h3>Mengen- &amp; Stückliste</h3>${mengen.zeilen.slice(0, 8).map((z) => `<p>${esc(z.name)}: ${esc(z.einheit === 'Stück' ? String(z.menge) : deZahl(z.menge))} ${esc(z.einheit)}</p>`).join('')}<button type="button" class="btn block" id="mengenCsv">Mengen als CSV (Excel)</button></section>`;
+    T.innerHTML = `${units}${mengenHtml}<div id="amlist">${am.map(row).join('') || '<div class="empty">Noch keine Positionen. Manuell anlegen, im Foto messen oder in der Skizze rechnen.</div>'}</div>
       ${sumHtml}
       <div class="grid2"><button class="btn primary" id="amAdd">＋ Position</button><button class="btn" id="amSketch">📐 Aus Skizzen</button></div>
       <div id="skImp"></div>
@@ -486,6 +489,7 @@ async function viewProject(pid, tab, q) {
       <button class="btn block" id="openSketch" style="margin-top:8px">Flächenskizze</button>
       <p class="small">Flächen entstehen im Zeichen-Editor: Foto oder leeres Blatt, Kante antippen, Maß eintragen, Ecke als rechten Winkel festlegen.</p>
       <p class="small" style="margin-top:12px">Einzelmaße werden nicht zu einer pauschalen Summe addiert. Eine Gesamtfläche entsteht nur aus angehakten, fachlich gleichen m²-Flächen. Rechenausdrücke wie <code>2*4,5+1,2</code> sind möglich.</p>`;
+    if ($('#mengenCsv')) $('#mengenCsv').onclick = () => ladeMengen(p, mengen);
     $('#amAdd').onclick = async () => { const n = am.length + 1; await db.put('aufmass', { id: uid(), projectId: pid, order: Date.now(), pos: String(n).padStart(2, '0'), bez: '', menge: null, expr: '', einheit: 'm²' }); reload(); };
     $('#amSketch').onclick = () => sketchImport(pid, photos, reload);
     $('#openSketch').onclick = async () => {
@@ -590,8 +594,12 @@ async function viewProject(pid, tab, q) {
       <label class="chk"><input type="checkbox" id="oSk" checked> Flächenskizzen und Rechenwege (${sketches.length})</label>
       <label class="chk"><input type="checkbox" id="oSheet" checked> Freie Skizzen (${sheets.length})</label>
       <button class="btn primary block" id="mkPdf" style="margin-top:8px">📄 PDF erstellen</button><div id="pdfOut" style="margin-top:10px"></div></div>
+      ${mengenKarte(p, sheets, sketches, photos)}
+      ${unterschriftKarte(p)}
       <div class="card"><h3 style="margin:0 0 8px">Datensicherung</h3><p class="small">Projekt mit allen Fotos, Skizzen, Ausgangsbildern, Notizen, Aufmaß und Rechenwegen als ZIP sichern. Import über ⚙ Einstellungen.</p>
       <button class="btn block" id="mkZip">💾 Projekt-Backup (ZIP)</button><div id="zipOut" style="margin-top:10px"></div></div>`;
+    $('#mengenCsvExport').onclick = () => ladeMengen(p, mengenListe({ sheets, sketches, fotos: photos }));
+    bindeUnterschrift(p);
     $('#mkPdf').onclick = async () => {
       const b = $('#mkPdf'); b.disabled = true; const out = $('#pdfOut'); out.textContent = 'PDF wird erstellt …';
       try {
@@ -618,6 +626,77 @@ async function viewProject(pid, tab, q) {
 }
 
 /** Teilen + Herunterladen für eine erzeugte PDF- oder ZIP-Datei. Teilen nutzt das Systemmenü, sonst den Download. */
+function mengenKarte(project, sheets, sketches, photos) {
+  const liste = mengenListe({ sheets, sketches, fotos: photos });
+  const zeilen = liste.leer
+    ? '<p class="small">Noch keine Flächen, Linien oder Symbole.</p>'
+    : liste.zeilen.map((z) => `<p>${esc(z.kategorie)} · ${esc(z.name)}: <b>${esc(z.einheit === 'Stück' ? String(z.menge) : deZahl(z.menge))} ${esc(z.einheit)}</b></p>`).join('');
+  return `<div class="card" id="mengenExport"><h3 style="margin:0 0 8px">Mengen- &amp; Stückliste</h3>${zeilen}<button type="button" class="btn block" id="mengenCsvExport" style="margin-top:8px">Mengen als CSV (Excel)</button></div>`;
+}
+function ladeMengen(project, liste) {
+  const blob = new Blob([mengenCsv(liste)], { type: 'text/csv;charset=utf-8' });
+  downloadBlob(blob, `Baudoku_Mengen_${safeName(project.name)}.csv`);
+  toast('CSV erstellt');
+}
+function unterschriftKarte(project) {
+  const u = project.unterschrift || {};
+  return `<div class="card" id="signCard"><h3 style="margin:0 0 8px">Unterschrift</h3>
+    <label class="chk"><input type="checkbox" id="signOn" ${u.aktiv ? 'checked' : ''}> Unterschriftsfeld im PDF einfügen</label>
+    <div id="signPad" ${u.aktiv ? '' : 'hidden'}>
+      <label class="f">Name<input class="inp" id="signName" value="${esc(u.name || '')}"></label>
+      <label class="f">Rolle<input class="inp" id="signRolle" value="${esc(u.rolle || '')}" placeholder="Auftraggeber / Bauleitung"></label>
+      <canvas id="signCanvas" width="640" height="180" aria-label="Unterschrift"></canvas>
+      <button type="button" class="btn" id="signClear">Löschen</button>
+    </div></div>`;
+}
+function bindeUnterschrift(project) {
+  const box = $('#signPad');
+  const canvas = $('#signCanvas');
+  if (!box || !canvas) return;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (project.unterschrift?.bild) {
+    const img = new Image();
+    img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    img.src = project.unterschrift.bild;
+  }
+  let zeichnet = false;
+  const punkt = (ev) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: (ev.clientX - r.left) * canvas.width / r.width, y: (ev.clientY - r.top) * canvas.height / r.height };
+  };
+  const start = (ev) => { zeichnet = true; const p = punkt(ev); ctx.beginPath(); ctx.moveTo(p.x, p.y); canvas.setPointerCapture?.(ev.pointerId); };
+  const beweg = (ev) => {
+    if (!zeichnet) return;
+    const p = punkt(ev);
+    ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.strokeStyle = '#1f2933';
+    ctx.lineTo(p.x, p.y); ctx.stroke();
+  };
+  const ende = async () => { if (!zeichnet) return; zeichnet = false; await speichereUnterschrift(project); };
+  canvas.addEventListener('pointerdown', start);
+  canvas.addEventListener('pointermove', beweg);
+  canvas.addEventListener('pointerup', ende);
+  canvas.addEventListener('pointercancel', ende);
+  $('#signOn').onchange = async () => { box.hidden = !$('#signOn').checked; await speichereUnterschrift(project); };
+  $('#signName').onchange = () => speichereUnterschrift(project);
+  $('#signRolle').onchange = () => speichereUnterschrift(project);
+  $('#signClear').onclick = async () => {
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await speichereUnterschrift(project);
+  };
+}
+async function speichereUnterschrift(project) {
+  const canvas = $('#signCanvas');
+  project.unterschrift = {
+    aktiv: !!$('#signOn')?.checked,
+    name: $('#signName')?.value.trim() || '',
+    rolle: $('#signRolle')?.value.trim() || '',
+    bild: canvas ? canvas.toDataURL('image/png') : (project.unterschrift?.bild || ''),
+  };
+  project.updated = Date.now();
+  await db.put('projects', project);
+}
 function showFileActions(el, blob, name, title) {
   el.innerHTML = `<p class="small">✓ ${esc(name)} (${fmtBytes(blob.size)})</p>
     <div class="row">
@@ -1295,17 +1374,18 @@ function aufmassLesen(form) {
 function kennzahlenHtml(k) {
   return `<div class="auf-kennz">${kennzahlenText(k).map(([n, w]) => `<div><span class="small">${esc(n)}</span><b>${esc(w)}</b></div>`).join('')}</div>`;
 }
-async function speichereAufmassStand(pid, formId, werte, manuell, sheetId) {
+async function speichereAufmassStand(pid, formId, werte, manuell, sheetId, ausrichtung) {
   const project = await db.get('projects', pid);
   if (project) {
-    project.aufmassEntwurf = { form: formId, werte, manuell, sheetId: sheetId || null, updated: Date.now() };
+    const richtung = ausrichtung != null ? ausrichtung : (project.aufmassEntwurf?.ausrichtung || '');
+    project.aufmassEntwurf = { form: formId, werte, manuell, ausrichtung: richtung, sheetId: sheetId || null, updated: Date.now() };
     project.updated = Date.now();
     await db.put('projects', project);
   }
   if (sheetId) {
     const sheet = await db.get('sheets', sheetId);
     if (sheet) {
-      sheet.aufmass = { form: formId, werte, manuell, updated: Date.now() };
+      sheet.aufmass = { form: formId, werte, manuell, ausrichtung: ausrichtung != null ? ausrichtung : (sheet.aufmass?.ausrichtung || ''), updated: Date.now() };
       sheet.updated = Date.now();
       await db.put('sheets', sheet);
     }
@@ -1320,6 +1400,7 @@ async function viewAufmassBlatt(pid, formId, q) {
   const start = sheet?.aufmass?.form === formId ? sheet.aufmass : (project.aufmassEntwurf?.form === formId ? project.aufmassEntwurf : { werte: {}, manuell: [] });
   let manuell = [...(start.manuell || [])];
   let stand = ergaenzeAufmass(formId, start.werte || {}, manuell);
+  let ausrichtung = start.ausrichtung || '';
   const felderHtml = () => aufmassFelder(formId).map((f) => {
     const val = stand.werte[f.key];
     const auto = val != null && !manuell.includes(f.key);
@@ -1331,7 +1412,8 @@ async function viewAufmassBlatt(pid, formId, q) {
       <div id="aufmassTeil">
         <div class="card dach-gross">${aufmassVorschau(formId)}</div>
         <form id="aufmassblatt" class="card">${felderHtml()}
-          <p class="small">Abgeleitete Werte werden vorgeschlagen. Jedes Feld lässt sich überschreiben. Leere Felder halten die Skizze nicht auf.</p>
+          <label class="f">Dachausrichtung<select class="inp" id="aufRichtung">${DACHAUSRICHTUNG.map(([k, name]) => `<option value="${k}"${ausrichtung === k ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select></label>
+          <p class="small">Abgeleitete Werte werden vorgeschlagen. Jedes Feld lässt sich überschreiben. Leere Felder halten die Skizze nicht auf. Die Dachausrichtung ist freiwillig.</p>
           <div id="aufKennz">${kennzahlenHtml(stand.kennzahlen)}</div>
           <button class="btn primary block" type="submit" style="margin-top:10px">Skizze übernehmen</button>
         </form>
@@ -1349,6 +1431,7 @@ async function viewAufmassBlatt(pid, formId, q) {
     if (an) {
       const canvas = $('#auf3d');
       const gebaut = baueModell(formId, stand.werte, manuell, sheet?.doc || null);
+      gebaut.ausrichtung = ausrichtung;
       window.__baudoku.modell3d = gebaut;
       if (!modell) modell = mount3d(canvas, gebaut);
       else modell.setModell(gebaut);
@@ -1395,7 +1478,8 @@ async function viewAufmassBlatt(pid, formId, q) {
       inp.closest('label')?.classList.toggle('auto', val != null && !manuell.includes(f.key));
     }
     $('#aufKennz').innerHTML = kennzahlenHtml(stand.kennzahlen);
-    await speichereAufmassStand(pid, formId, stand.werte, manuell, sheetId);
+    ausrichtung = $('#aufRichtung')?.value || '';
+    await speichereAufmassStand(pid, formId, stand.werte, manuell, sheetId, ausrichtung);
   };
   $('#aufmassblatt').addEventListener('input', (e) => {
     const name = e.target?.name;
@@ -1426,9 +1510,9 @@ async function viewAufmassBlatt(pid, formId, q) {
     rec.updated = Date.now();
     rec.title = alt?.title || form.name;
     rec.doc = z.doc;
-    rec.aufmass = { form: formId, werte: z.werte, manuell: z.manuell, updated: Date.now() };
+    rec.aufmass = { form: formId, werte: z.werte, manuell: z.manuell, ausrichtung, updated: Date.now() };
     await db.put('sheets', rec);
-    await speichereAufmassStand(pid, formId, z.werte, z.manuell, rec.id);
+    await speichereAufmassStand(pid, formId, z.werte, z.manuell, rec.id, ausrichtung);
     await touchProject(pid);
     toast('Skizze übernommen');
     go(`#/sheet/${rec.id}`);
@@ -1439,6 +1523,7 @@ async function viewAufmass3d(sheetId) {
   if (!sheet?.aufmass) return go(sheet ? `#/sheet/${sheetId}` : '#/');
   const stand = ergaenzeAufmass(sheet.aufmass.form, sheet.aufmass.werte || {}, sheet.aufmass.manuell || []);
   const modellDaten = baueModell(sheet.aufmass.form, stand.werte, stand.manuell, sheet.doc || null);
+  modellDaten.ausrichtung = sheet.aufmass.ausrichtung || '';
   window.__baudoku.modell3d = modellDaten;
   APP.innerHTML = header('3D-Modell', { back: `#/sheet/${sheetId}` }) +
     `<main class="auf-3d-seite"><div class="card"><canvas id="auf3d" aria-label="3D-Modell"></canvas>
@@ -1530,7 +1615,8 @@ async function deleteSheetFlow(id) {
 async function viewSheet(id) {
   const sheet = await db.get('sheets', id); if (!sheet) return go('#/');
   APP.innerHTML = '<div id="drawroot"></div>';
-  const ed = mountDraw($('#drawroot'), { sheet, onBack: () => go(`#/p/${sheet.projectId}?tab=sketches`) });
+  const fotos = await db.byProject('photos', sheet.projectId);
+  const ed = mountDraw($('#drawroot'), { sheet, fotos, onOpenPhoto: (id) => go(`#/photo/${id}`), onBack: () => go(`#/p/${sheet.projectId}?tab=sketches`) });
   cleanup.push(() => ed.destroy());
   window.__baudoku.draw = ed;
 }
@@ -1565,7 +1651,8 @@ async function viewDraw(id) {
   const blob = ph.stamped || ph.original;
   const img = await loadImg(blob); cleanup.push(() => URL.revokeObjectURL(img._url));
   APP.innerHTML = '<div id="drawroot"></div>';
-  const ed = mountDraw($('#drawroot'), { photo: ph, img, onBack: () => go(`#/photo/${id}`) });
+  const fotos = await db.byProject('photos', ph.projectId);
+  const ed = mountDraw($('#drawroot'), { photo: ph, img, fotos, onOpenPhoto: (pidFoto) => go(`#/photo/${pidFoto}`), onBack: () => go(`#/photo/${id}`) });
   cleanup.push(() => ed.destroy());
   window.__baudoku.draw = ed;
 }
