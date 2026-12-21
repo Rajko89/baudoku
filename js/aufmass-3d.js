@@ -1,5 +1,5 @@
 // Leichtes 3D-Gebäudemodell ohne externe Bibliothek. Canvas, offline nutzbar.
-import { ergaenzeAufmass, aufmassForm } from './aufmass-blatt.js';
+import { ergaenzeAufmass, aufmassForm, zeichnungsMasse } from './aufmass-blatt.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 
@@ -62,6 +62,10 @@ function sattelDach(L, B, H, rise, U) {
     kante(v(x0, B / 2, firstZ), v(x1, B / 2, firstZ), 'first'),
     kante(v(x0, y0, zT), v(x1, y0, zT), 'traufe'),
     kante(v(x0, y1, zT), v(x1, y1, zT), 'traufe'),
+    kante(v(x0, y0, zT), v(x0, B / 2, firstZ), 'ortgang'),
+    kante(v(x0, y1, zT), v(x0, B / 2, firstZ), 'ortgang'),
+    kante(v(x1, y0, zT), v(x1, B / 2, firstZ), 'ortgang'),
+    kante(v(x1, y1, zT), v(x1, B / 2, firstZ), 'ortgang'),
   ];
   return { faces: [...links, ...giebel], kanten, firstZ };
 }
@@ -204,7 +208,7 @@ function flachDach(umriss, H, U) {
   return { faces, kanten: umriss.map((a, i) => kante(v(a[0], a[1], z), v(umriss[(i + 1) % umriss.length][0], umriss[(i + 1) % umriss.length][1], z), 'attika')), firstZ: z };
 }
 
-export function baueModell(formId, eingabe = {}, manuell = []) {
+export function baueModell(formId, eingabe = {}, manuell = [], skizze = null) {
   const form = aufmassForm(formId);
   if (!form) return null;
   const stand = ergaenzeAufmass(formId, eingabe, manuell);
@@ -243,6 +247,17 @@ export function baueModell(formId, eingabe = {}, manuell = []) {
     ? face(lUmriss(L, B, w.schenkel, w.steg).map((p) => v(p[0], p[1], 0)).reverse(), 'boden')
     : face([v(0, 0, 0), v(0, B, 0), v(L, B, 0), v(L, 0, 0)], 'boden');
   faces.unshift(boden);
+  const basis = {
+    form: formId,
+    werte: stand.werte,
+    faces,
+    kanten,
+    traufZ: H,
+    firstZ,
+  };
+  const detail = ergaenzeDetails(basis, skizze);
+  faces = detail.faces;
+  kanten = detail.kanten;
   const zs = faces.flatMap((f) => f.pts.map((p) => p.z));
   const xs = faces.flatMap((f) => f.pts.map((p) => p.x));
   const ys = faces.flatMap((f) => f.pts.map((p) => p.y));
@@ -260,15 +275,346 @@ export function baueModell(formId, eingabe = {}, manuell = []) {
     },
     firstZ: r2(firstZ),
     traufZ: r2(H),
+    flach: formId.startsWith('flach'),
+    symbole: detail.symbole,
+    details: detail.details,
+    struktur: detail.struktur,
   };
 }
 
-function farbe(art, licht) {
+const SYMBOL_ARTEN = new Set(['kamin', 'velux', 'fenster', 'gaube', 'lichtkuppel', 'rwa', 'dachausstieg', 'gully', 'sekurant', 'luefter', 'regenfallrohr']);
+
+function inPolyXY(pts, x, y) {
+  let drin = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i], b = pts[j];
+    if ((a.y > y) !== (b.y > y) && x < (b.x - a.x) * (y - a.y) / ((b.y - a.y) || 1e-9) + a.x) drin = !drin;
+  }
+  return drin;
+}
+
+function hoeheAufFlaeche(f, x, y) {
+  const p = f.pts[0];
+  if (Math.abs(f.n.z) < 1e-6) return null;
+  return p.z - (f.n.x * (x - p.x) + f.n.y * (y - p.y)) / f.n.z;
+}
+
+export function punktAufDach(faces, x, y) {
+  let best = null;
+  for (const f of faces || []) {
+    if (f.art !== 'dach' || f.pts.length < 3) continue;
+    if (!inPolyXY(f.pts, x, y)) continue;
+    const z = hoeheAufFlaeche(f, x, y);
+    if (z == null || !Number.isFinite(z)) continue;
+    if (!best || z >= best.z - 1e-6) best = { x, y, z, n: f.n };
+  }
+  return best;
+}
+
+function dachRahmen(doc, formId, werte) {
+  const nodes = doc?.nodes || [];
+  if (nodes.length >= 2) {
+    const xs = nodes.map((n) => n.x), ys = nodes.map((n) => n.y);
+    return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+  }
+  const masse = zeichnungsMasse(formId, werte || {});
+  const bw = masse.laenge, bh = masse.breite;
+  const fit = 0.64 / Math.max(bw, bh);
+  return {
+    minX: (1 - bw * fit) / 2,
+    maxX: (1 - bw * fit) / 2 + bw * fit,
+    minY: (1 - bh * fit) / 2,
+    maxY: (1 - bh * fit) / 2 + bh * fit,
+  };
+}
+
+export function skizzeZuMeter(doc, formId, werte, nx, ny) {
+  const rahmen = dachRahmen(doc, formId, werte);
+  const L = werte.trauflaenge || werte.laenge || 12;
+  const B = werte.breite || 8;
+  const tx = (nx - rahmen.minX) / Math.max(1e-6, rahmen.maxX - rahmen.minX);
+  const ty = (ny - rahmen.minY) / Math.max(1e-6, rahmen.maxY - rahmen.minY);
+  return { x: tx * L, y: ty * B };
+}
+
+export function projiziereSymbol(formId, werte, doc, shape, faces) {
+  const lage = skizzeZuMeter(doc, formId, werte, shape.x, shape.y);
+  const dach = punktAufDach(faces, lage.x, lage.y);
+  return { kind: shape.kind, x: lage.x, y: lage.y, z: dach ? dach.z : null, n: dach?.n || null, aufDach: !!dach };
+}
+
+function kasten(cx, cy, z0, z1, sx, sy, art) {
+  const x0 = cx - sx / 2, x1 = cx + sx / 2, y0 = cy - sy / 2, y1 = cy + sy / 2;
+  return [
+    face([v(x0, y0, z1), v(x1, y0, z1), v(x1, y1, z1), v(x0, y1, z1)], art),
+    face([v(x0, y0, z0), v(x0, y1, z0), v(x1, y1, z0), v(x1, y0, z0)], art),
+    face([v(x0, y0, z0), v(x1, y0, z0), v(x1, y0, z1), v(x0, y0, z1)], art),
+    face([v(x1, y0, z0), v(x1, y1, z0), v(x1, y1, z1), v(x1, y0, z1)], art),
+    face([v(x1, y1, z0), v(x0, y1, z0), v(x0, y1, z1), v(x1, y1, z1)], art),
+    face([v(x0, y1, z0), v(x0, y0, z0), v(x0, y0, z1), v(x0, y1, z1)], art),
+  ];
+}
+
+function dachLage(n) {
+  const nn = n && Math.hypot(n.x, n.y, n.z) > 0.2 ? norm(n) : v(0, 0, 1);
+  let tx = v(1, 0, 0);
+  if (Math.abs(dot(tx, nn)) > 0.92) tx = v(0, 1, 0);
+  const u = norm(cross(nn, tx));
+  const w = norm(cross(nn, u));
+  return { n: nn, u, w };
+}
+
+function flachAufDach(p, lage, du, dw, art) {
+  const { u, w, n } = lage;
+  const o = v(p.x + n.x * 0.03, p.y + n.y * 0.03, p.z + n.z * 0.03);
+  const pt = (a, b) => v(o.x + u.x * a + w.x * b, o.y + u.y * a + w.y * b, o.z + u.z * a + w.z * b);
+  return face([pt(-du, -dw), pt(du, -dw), pt(du, dw), pt(-du, dw)], art);
+}
+
+function koerperAufDach(p, lage, du, dw, hoehe, art) {
+  const { u, w, n } = lage;
+  const unten = (a, b) => v(p.x + u.x * a + w.x * b, p.y + u.y * a + w.y * b, p.z + u.z * a + w.z * b);
+  const oben = (a, b) => v(unten(a, b).x + n.x * hoehe, unten(a, b).y + n.y * hoehe, unten(a, b).z + n.z * hoehe);
+  return [
+    face([oben(-du, -dw), oben(du, -dw), oben(du, dw), oben(-du, dw)], art),
+    face([unten(-du, -dw), unten(du, -dw), oben(du, -dw), oben(-du, -dw)], art),
+    face([unten(du, -dw), unten(du, dw), oben(du, dw), oben(du, -dw)], art),
+    face([unten(du, dw), unten(-du, dw), oben(-du, dw), oben(du, dw)], art),
+    face([unten(-du, dw), unten(-du, -dw), oben(-du, -dw), oben(-du, dw)], art),
+  ];
+}
+
+function symbolFaces(sym) {
+  const p = v(sym.x, sym.y, sym.z);
+  const lage = dachLage(sym.n);
+  const kind = sym.kind;
+  if (kind === 'kamin') {
+    return [
+      ...kasten(p.x, p.y, p.z - 0.05, p.z + 1.05, 0.55, 0.55, 'kamin'),
+      ...kasten(p.x, p.y, p.z + 1.05, p.z + 1.22, 0.72, 0.72, 'kaminkopf'),
+    ];
+  }
+  if (kind === 'velux' || kind === 'fenster') {
+    return [
+      flachAufDach(p, lage, 0.55, 0.78, 'rahmen'),
+      flachAufDach(v(p.x + lage.n.x * 0.03, p.y + lage.n.y * 0.03, p.z + lage.n.z * 0.03), lage, 0.42, 0.62, 'glas'),
+    ];
+  }
+  if (kind === 'gaube') {
+    const { u, w, n } = lage;
+    const fuss = 0.7, tief = 0.55, hoch = 0.85;
+    const ecke = (a, b, h) => v(p.x + u.x * a + w.x * b + n.x * h, p.y + u.y * a + w.y * b + n.y * h, p.z + u.z * a + w.z * b + n.z * h);
+    return [
+      face([ecke(-fuss, -tief, 0), ecke(fuss, -tief, 0), ecke(fuss, -tief, hoch), ecke(-fuss, -tief, hoch)], 'gaube'),
+      face([ecke(-fuss, tief, 0), ecke(-fuss, -tief, 0), ecke(-fuss, -tief, hoch), ecke(-fuss, tief, hoch * 0.55)], 'gaube'),
+      face([ecke(fuss, -tief, 0), ecke(fuss, tief, 0), ecke(fuss, tief, hoch * 0.55), ecke(fuss, -tief, hoch)], 'gaube'),
+      face([ecke(-fuss, -tief, hoch), ecke(fuss, -tief, hoch), ecke(fuss, tief, hoch * 0.55), ecke(-fuss, tief, hoch * 0.55)], 'dach'),
+      flachAufDach(v(p.x - u.x * tief * 0.15, p.y - u.y * tief * 0.15, p.z + 0.28), lage, 0.28, 0.22, 'glas'),
+    ];
+  }
+  if (kind === 'lichtkuppel' || kind === 'rwa') {
+    return [
+      ...koerperAufDach(p, lage, 0.62, 0.62, 0.2, kind === 'rwa' ? 'rwa' : 'kranz'),
+      flachAufDach(v(p.x + lage.n.x * 0.2, p.y + lage.n.y * 0.2, p.z + lage.n.z * 0.2), lage, 0.52, 0.52, 'kuppel'),
+    ];
+  }
+  if (kind === 'dachausstieg') {
+    return [
+      ...koerperAufDach(p, lage, 0.42, 0.5, 0.12, 'rahmen'),
+      flachAufDach(v(p.x + lage.n.x * 0.12, p.y + lage.n.y * 0.12, p.z + lage.n.z * 0.12), lage, 0.34, 0.4, 'deckel'),
+    ];
+  }
+  if (kind === 'gully') return [flachAufDach(p, lage, 0.22, 0.22, 'gully'), flachAufDach(p, lage, 0.1, 0.1, 'gullyinnen')];
+  if (kind === 'sekurant') return kasten(p.x, p.y, p.z, p.z + 0.28, 0.08, 0.08, 'sekurant');
+  if (kind === 'luefter') {
+    return [
+      ...kasten(p.x, p.y, p.z, p.z + 0.42, 0.16, 0.16, 'luefter'),
+      ...kasten(p.x, p.y, p.z + 0.42, p.z + 0.52, 0.28, 0.28, 'luefter'),
+    ];
+  }
+  return [];
+}
+
+function rinneEntlang(a, b, mitte) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  let ox = -dy / len, oy = dx / len;
+  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+  if ((mx - mitte.x) * ox + (my - mitte.y) * oy < 0) { ox = -ox; oy = -oy; }
+  const r = 0.14;
+  const innenA = v(a.x, a.y, a.z - 0.02), innenB = v(b.x, b.y, b.z - 0.02);
+  const aussenA = v(a.x + ox * r * 1.6, a.y + oy * r * 1.6, a.z - 0.02);
+  const aussenB = v(b.x + ox * r * 1.6, b.y + oy * r * 1.6, b.z - 0.02);
+  const bodenA = v(a.x + ox * r * 0.8, a.y + oy * r * 0.8, a.z - r);
+  const bodenB = v(b.x + ox * r * 0.8, b.y + oy * r * 0.8, b.z - r);
+  return [
+    face([innenA, innenB, bodenB, bodenA], 'rinne'),
+    face([bodenA, bodenB, aussenB, aussenA], 'rinne'),
+    face([innenA, aussenA, v(aussenA.x, aussenA.y, aussenA.z + 0.04), v(innenA.x, innenA.y, innenA.z + 0.04)], 'rinne'),
+    face([aussenB, innenB, v(innenB.x, innenB.y, innenB.z + 0.04), v(aussenB.x, aussenB.y, aussenB.z + 0.04)], 'rinne'),
+  ];
+}
+
+function fallrohrFaces(x, y, zOben) {
+  const faces = kasten(x, y, 0.28, Math.max(0.5, zOben - 0.06), 0.16, 0.16, 'fallrohr');
+  faces.push(...kasten(x, y, Math.max(0.5, zOben - 0.28), zOben + 0.02, 0.2, 0.2, 'fallrohr'));
+  return faces;
+}
+
+function naechsteWand(x, y, L, B, umriss) {
+  const ring = umriss || [[0, 0], [L, 0], [L, B], [0, B]];
+  let best = null;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length];
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const l2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0.04, Math.min(0.96, ((x - a[0]) * dx + (y - a[1]) * dy) / l2));
+    const px = a[0] + dx * t, py = a[1] + dy * t;
+    const d = Math.hypot(px - x, py - y);
+    if (!best || d < best.d) best = { x: px, y: py, d };
+  }
+  return best;
+}
+
+function traufKanten(faces) {
+  const kanten = [];
+  for (const f of faces) {
+    if (f.art !== 'dach' || f.pts.length < 3) continue;
+    const minZ = Math.min(...f.pts.map((p) => p.z));
+    for (let i = 0; i < f.pts.length; i++) {
+      const a = f.pts[i], b = f.pts[(i + 1) % f.pts.length];
+      if (Math.abs(a.z - minZ) < 0.04 && Math.abs(b.z - minZ) < 0.04 && Math.hypot(a.x - b.x, a.y - b.y) > 0.3) {
+        kanten.push({ a, b });
+      }
+    }
+  }
+  return kanten;
+}
+
+function sockelFaces(umriss) {
+  const faces = [];
+  const h = 0.28;
+  for (let i = 0; i < umriss.length; i++) {
+    const a = umriss[i], b = umriss[(i + 1) % umriss.length];
+    faces.push(face([v(a[0], a[1], 0), v(b[0], b[1], 0), v(b[0], b[1], h), v(a[0], a[1], h)], 'sockel'));
+  }
+  return faces;
+}
+
+function strukturLinien(faces, flach) {
+  const linien = [];
+  for (const f of faces) {
+    if (f.art !== 'dach' || f.pts.length < 3) continue;
+    const xs = f.pts.map((p) => p.x), ys = f.pts.map((p) => p.y);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    if (flach) {
+      for (let y = minY + 0.7; y < maxY - 0.2; y += 0.9) {
+        const a = punktAufDach([f], minX + 0.15, y), b = punktAufDach([f], maxX - 0.15, y);
+        if (a && b) linien.push({ a: v(a.x, a.y, a.z + 0.01), b: v(b.x, b.y, b.z + 0.01), art: 'bahn' });
+      }
+    } else {
+      const schritt = 0.38;
+      for (let y = minY + schritt; y < maxY - 0.08; y += schritt) {
+        let start = null;
+        for (let x = minX; x <= maxX; x += 0.2) {
+          const p = inPolyXY(f.pts, x, y) ? { x, y, z: hoeheAufFlaeche(f, x, y) } : null;
+          if (p && p.z != null) {
+            if (!start) start = p;
+          } else if (start) {
+            linien.push({ a: v(start.x, start.y, start.z + 0.012), b: v(x - 0.2, y, (hoeheAufFlaeche(f, x - 0.2, y) || start.z) + 0.012), art: 'ziegel' });
+            start = null;
+          }
+        }
+        if (start) linien.push({ a: v(start.x, start.y, start.z + 0.012), b: v(maxX, y, (hoeheAufFlaeche(f, maxX, y) || start.z) + 0.012), art: 'ziegel' });
+      }
+    }
+  }
+  return linien;
+}
+
+function attikaAbschluss(umriss, H) {
+  const z = H + 0.2;
+  return umriss.map((a, i) => {
+    const b = umriss[(i + 1) % umriss.length];
+    return face([v(a[0], a[1], z), v(b[0], b[1], z), v(b[0], b[1], z + 0.05), v(a[0], a[1], z + 0.05)], 'rand');
+  });
+}
+
+function ergaenzeDetails(basis, skizze) {
+  const w = basis.werte;
+  const L = w.trauflaenge, B = w.breite, H = w.traufhoehe;
+  const flach = basis.form.startsWith('flach');
+  const umriss = basis.form === 'flach-l' || basis.form === 'winkeldach'
+    ? lUmriss(L, B, w.schenkel, w.steg)
+    : [[0, 0], [L, 0], [L, B], [0, B]];
+  const mitte = { x: L / 2, y: B / 2 };
+  const faces = [...basis.faces, ...sockelFaces(umriss)];
+  const kanten = [...basis.kanten];
+  let rinnen = 0;
+  if (flach) {
+    faces.push(...attikaAbschluss(umriss, H));
+  } else {
+    for (const k of traufKanten(basis.faces)) {
+      faces.push(...rinneEntlang(k.a, k.b, mitte));
+      rinnen += 1;
+    }
+  }
+  const shapes = (skizze?.shapes || []).filter((s) => SYMBOL_ARTEN.has(s.kind));
+  const symbole = [];
+  const fallrohre = [];
+  for (const shape of shapes) {
+    const proj = projiziereSymbol(basis.form, w, skizze, shape, basis.faces);
+    if (shape.kind === 'regenfallrohr') {
+      const wand = naechsteWand(proj.x, proj.y, L, B, umriss);
+      if (wand) {
+        const dx = wand.x - L / 2, dy = wand.y - B / 2, len = Math.hypot(dx, dy) || 1;
+        fallrohre.push({ x: wand.x + dx / len * 0.1, y: wand.y + dy / len * 0.1, quelle: 'skizze' });
+      }
+      symbole.push({ ...proj, kind: 'regenfallrohr', wand });
+      continue;
+    }
+    if (!proj.aufDach) continue;
+    symbole.push(proj);
+    faces.push(...symbolFaces(proj));
+  }
+  if (!fallrohre.length && !flach) {
+    const ecken = umriss;
+    for (const e of ecken) {
+      const dx = e[0] - L / 2, dy = e[1] - B / 2, len = Math.hypot(dx, dy) || 1;
+      fallrohre.push({ x: e[0] + dx / len * 0.1, y: e[1] + dy / len * 0.1, quelle: 'standard' });
+    }
+  } else if (!fallrohre.length && flach) {
+    fallrohre.push({ x: umriss[0][0], y: umriss[0][1], quelle: 'standard' });
+    fallrohre.push({ x: umriss[2][0], y: umriss[2][1], quelle: 'standard' });
+  }
+  for (const rohr of fallrohre) faces.push(...fallrohrFaces(rohr.x, rohr.y, H));
+  return {
+    faces,
+    kanten,
+    symbole,
+    struktur: strukturLinien(basis.faces, flach),
+    details: { rinnen, fallrohre: fallrohre.length, sockel: true, quelleFallrohr: fallrohre[0]?.quelle || 'keine' },
+  };
+}
+
+function farbe(art, licht, flach) {
   const t = Math.max(0.28, Math.min(1, licht));
-  if (art === 'dach') return `rgb(${Math.round(168 * t)},${Math.round(72 * t)},${Math.round(48 * t)})`;
+  if (art === 'dach') return flach
+    ? `rgb(${Math.round(150 * t)},${Math.round(154 * t)},${Math.round(148 * t)})`
+    : `rgb(${Math.round(168 * t)},${Math.round(72 * t)},${Math.round(48 * t)})`;
   if (art === 'giebel') return `rgb(${Math.round(214 * t)},${Math.round(196 * t)},${Math.round(168 * t)})`;
-  if (art === 'attika') return `rgb(${Math.round(120 * t)},${Math.round(128 * t)},${Math.round(136 * t)})`;
+  if (art === 'attika' || art === 'rand') return `rgb(${Math.round(168 * t)},${Math.round(176 * t)},${Math.round(184 * t)})`;
   if (art === 'boden') return `rgb(${Math.round(90 * t)},${Math.round(110 * t)},${Math.round(86 * t)})`;
+  if (art === 'sockel') return `rgb(${Math.round(120 * t)},${Math.round(112 * t)},${Math.round(102 * t)})`;
+  if (art === 'rinne' || art === 'fallrohr') return `rgb(${Math.round(92 * t)},${Math.round(108 * t)},${Math.round(120 * t)})`;
+  if (art === 'kamin' || art === 'kaminkopf') return `rgb(${Math.round(150 * t)},${Math.round(78 * t)},${Math.round(58 * t)})`;
+  if (art === 'glas' || art === 'kuppel') return `rgb(${Math.round(120 * t)},${Math.round(168 * t)},${Math.round(196 * t)})`;
+  if (art === 'rahmen' || art === 'deckel' || art === 'kranz') return `rgb(${Math.round(70 * t)},${Math.round(78 * t)},${Math.round(86 * t)})`;
+  if (art === 'rwa') return `rgb(${Math.round(196 * t)},${Math.round(64 * t)},${Math.round(42 * t)})`;
+  if (art === 'gaube') return `rgb(${Math.round(206 * t)},${Math.round(190 * t)},${Math.round(168 * t)})`;
+  if (art === 'gully' || art === 'gullyinnen') return `rgb(${Math.round(90 * t)},${Math.round(110 * t)},${Math.round(128 * t)})`;
+  if (art === 'sekurant') return `rgb(${Math.round(46 * t)},${Math.round(140 * t)},${Math.round(70 * t)})`;
+  if (art === 'luefter') return `rgb(${Math.round(180 * t)},${Math.round(64 * t)},${Math.round(52 * t)})`;
   return `rgb(${Math.round(226 * t)},${Math.round(214 * t)},${Math.round(196 * t)})`;
 }
 
@@ -327,10 +673,19 @@ export function maleModell(ctx, modell, cam, w, h) {
     ctx.moveTo(f.pts[0].x, f.pts[0].y);
     for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i].x, f.pts[i].y);
     ctx.closePath();
-    ctx.fillStyle = farbe(f.art, f.hell);
+    ctx.fillStyle = farbe(f.art, f.hell, modell.flach);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(31,41,51,.35)';
-    ctx.lineWidth = Math.max(1, w / 700);
+    ctx.strokeStyle = 'rgba(31,41,51,.28)';
+    ctx.lineWidth = Math.max(0.8, w / 900);
+    ctx.stroke();
+  }
+  ctx.lineWidth = Math.max(1, w / 780);
+  for (const k of modell.struktur || []) {
+    const a = proj(k.a), b = proj(k.b);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.strokeStyle = k.art === 'bahn' ? 'rgba(70,78,74,.45)' : 'rgba(92,42,32,.38)';
     ctx.stroke();
   }
   ctx.lineWidth = Math.max(1.6, w / 420);
@@ -339,7 +694,7 @@ export function maleModell(ctx, modell, cam, w, h) {
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
-    ctx.strokeStyle = k.art === 'first' || k.art === 'kehle' ? '#1c4f86' : '#1f2933';
+    ctx.strokeStyle = k.art === 'first' || k.art === 'kehle' ? '#1c4f86' : k.art === 'ortgang' ? '#3d4a57' : k.art === 'traufe' ? '#4d5d6b' : '#1f2933';
     ctx.stroke();
   }
 }

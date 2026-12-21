@@ -17,11 +17,12 @@ import { gebaeudeAus, GEBAEUDE_FELDER } from './gebaeude.js';
 import { DACHFORMEN, dachVorschau, dachZeichnung, dachform } from './dachformen.js';
 import { AUFMASS_FORMEN, aufmassForm, aufmassFelder, aufmassVorschau, ergaenzeAufmass, aufmassZeichnung, kennzahlenText, komma } from './aufmass-blatt.js';
 import { baueModell, mount3d } from './aufmass-3d.js';
+
 import { ladeKiEinstellungen, speichereKiEinstellungen, loescheKiSchluessel, KI_MODELLE, KI_MODELL_STANDARD, KI_MAX_FOTOS, KI_TYPEN, flaechenListe, frageGemini, testeVerbindung, promptAufbauten, promptSkizze, parseAufbautenAntwort, parseSkizzeAntwort, zaehleTreffer, setzeAufbauten, grundskizzeAusKi, komprimiereBild, komprimierungFuer } from './ki.js';
 import { sichtbareProjekte, istArchiv } from './archiv.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.10.7';
+const APP_VERSION = 'baudoku-v1.10.8';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -1347,7 +1348,8 @@ async function viewAufmassBlatt(pid, formId, q) {
     $('#tab3d').classList.toggle('on', an);
     if (an) {
       const canvas = $('#auf3d');
-      const gebaut = baueModell(formId, stand.werte, manuell);
+      const gebaut = baueModell(formId, stand.werte, manuell, sheet?.doc || null);
+      window.__baudoku.modell3d = gebaut;
       if (!modell) modell = mount3d(canvas, gebaut);
       else modell.setModell(gebaut);
       $('#auf3dKennz').innerHTML = kennzahlenHtml(gebaut.kennzahlen);
@@ -1436,7 +1438,8 @@ async function viewAufmass3d(sheetId) {
   const sheet = await db.get('sheets', sheetId);
   if (!sheet?.aufmass) return go(sheet ? `#/sheet/${sheetId}` : '#/');
   const stand = ergaenzeAufmass(sheet.aufmass.form, sheet.aufmass.werte || {}, sheet.aufmass.manuell || []);
-  const modellDaten = baueModell(sheet.aufmass.form, stand.werte, stand.manuell);
+  const modellDaten = baueModell(sheet.aufmass.form, stand.werte, stand.manuell, sheet.doc || null);
+  window.__baudoku.modell3d = modellDaten;
   APP.innerHTML = header('3D-Modell', { back: `#/sheet/${sheetId}` }) +
     `<main class="auf-3d-seite"><div class="card"><canvas id="auf3d" aria-label="3D-Modell"></canvas>
       <p class="small">Drehen mit einem Finger oder der Maus. Zwei Finger oder das Mausrad zoomen. Mit zwei Fingern oder Umschalt-Ziehen schieben.</p>
