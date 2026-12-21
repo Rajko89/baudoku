@@ -1,8 +1,8 @@
 // Service Worker: App-Shell offline verfügbar (Cache-first), Daten liegen in IndexedDB.
 // Alle URLs werden relativ zum Skript aufgelöst, damit die App unter einem Unterpfad
 // (z. B. https://rajko89.github.io/baudoku/) funktioniert.
-// v1.10.8: 3D-Modell mit Dachrinne, Fallrohren und Skizzen-Symbolen.
-const VERSION = 'baudoku-v1.10.8';
+// v1.10.9: Mengenliste, Foto-Pins, Dachausrichtung und optionale Unterschrift.
+const VERSION = 'baudoku-v1.10.9';
 const ASSET_PATHS = [
   './',
   './index.html',
@@ -29,6 +29,7 @@ const ASSET_PATHS = [
   './js/diktat.js',
   './js/aufmass-blatt.js',
   './js/aufmass-3d.js',
+  './js/mengen.js',
   './js/ki.js',
   './js/archiv.js',
   './vendor/jspdf.umd.min.js',

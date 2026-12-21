@@ -288,6 +288,25 @@ function paintMarkerDot(ctx, x, y, n, selected, z = 1) {
   ctx.fillText(String(n), x, y + 0.5);
   ctx.restore();
 }
+function paintFotoPin(ctx, x, y, n, selected, z = 1) {
+  const r = Math.max(14, 16 * z);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y - r * 0.15, r, Math.PI * 0.85, Math.PI * 0.15, true);
+  ctx.lineTo(x, y + r * 1.15);
+  ctx.closePath();
+  ctx.fillStyle = selected ? '#0b7285' : '#e8590c';
+  ctx.fill();
+  ctx.lineWidth = 2 * z;
+  ctx.strokeStyle = '#fff';
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.font = `700 ${Math.max(12, 13 * z)}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(n || ''), x, y - r * 0.2);
+  ctx.restore();
+}
 function paintIcon(ctx, kind, x, y, r, color, selected, z = 1) {
   ctx.save();
   ctx.lineCap = 'round';
@@ -648,6 +667,10 @@ export function paintDoc(ctx, doc, w, h, selected) {
   for (const d of doc.dims || []) paintDimLine(ctx, d.x1 * w, d.y1 * h, d.x2 * w, d.y2 * h, dimCaption(d), selected === d.id, zDoc);
   for (const m of doc.markers || []) paintMarkerDot(ctx, m.x * w, m.y * h, m.n, selected === m.id, zDoc);
   for (const s of doc.shapes || []) {
+    if (s.kind === 'fotopin') {
+      paintFotoPin(ctx, s.x * w, s.y * h, s.nr, selected === s.id, zDoc);
+      continue;
+    }
     if (LABELED_KINDS.has(s.kind)) {
       paintLabeled(ctx, s, s.x * w, s.y * h, (s.d || 0.075) / 2 * w, selected === s.id, zDoc);
       continue;
@@ -735,7 +758,7 @@ function docFrom(photo, sheet, sketch) {
 }
 function clone(d) { return JSON.parse(JSON.stringify(d)); }
 
-export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
+export function mountDraw(root, { photo, sheet, sketch, img, onBack, fotos = [], onOpenPhoto } = {}) {
   const blank = !photo && !sketch;
   img = img || blankCanvas(sheet?.width || 1000, sheet?.height || 1400);
   const rawDoc = docFrom(photo, sheet, sketch);
@@ -867,6 +890,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <button type="button" id="draw-free"><span>∿</span>Freie Linie</button>
       <button type="button" id="draw-edit"><span>✥</span>Bearbeiten</button>
       <button type="button" id="draw-text"><span>T</span>Text</button>
+      <button type="button" id="draw-pin"><span>📷</span>Foto-Pin</button>
       <span class="tool-label">Maße</span>
       <button type="button" id="draw-measure"><span>↔</span>Maß</button>
       <button type="button" id="draw-dim"><span>⇔</span>Maßkette</button>
@@ -1122,6 +1146,8 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const activeName = el.querySelector('#draw-active');
     if (activeName) activeName.textContent = toolLabel(tool);
     el.querySelector('#draw-symbols').classList.toggle('on', symbolsOpen);
+    const pinBtn = el.querySelector('#draw-pin');
+    if (pinBtn) pinBtn.classList.toggle('on', tool === 'fotopin');
     const lockBtn = el.querySelector('#draw-lock');
     if (lockBtn) lockBtn.classList.toggle('on', tool === 'lock');
     const symbolBar = el.querySelector('#symbolBar');
@@ -1605,7 +1631,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
         if (d < bd) { bd = d; best = s; }
         continue;
       }
-      if (s.kind === 'circle' || isStamp(s.kind)) {
+      if (s.kind === 'circle' || s.kind === 'fotopin' || isStamp(s.kind)) {
         const dx = (p[0] - s.x) * kx;
         const dy = (p[1] - s.y) * ky;
         const vis = ((s.d || SYMBOL_LEGACY) / 2) * kx;
@@ -1947,9 +1973,13 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       return;
     }
     down = { x: ev.clientX, y: ev.clientY, line: hitEdge(p), shape: hitShape(p), text: hitText(p) };
+    if (tool === 'fotopin') {
+      active = { tool: 'fotopin', x0: p[0], y0: p[1] };
+      return;
+    }
     if (tool === 'erase') {
       const shape = hitShape(p);
-      const shapeNear = shape && isStamp(shape.kind) ? shape : null;
+      const shapeNear = shape && (isStamp(shape.kind) || shape.kind === 'fotopin') ? shape : null;
       const e = shapeNear ? null : hitEdge(p, 48);
       const stroke = e || shapeNear ? null : hitStroke(p);
       active = { tool: 'erase', hit: e?.id || shapeNear?.id || stroke?.id || null, kind: e ? 'edge' : shapeNear ? 'shape' : stroke ? 'stroke' : null, x0: p[0], y0: p[1], raw: [p[0], p[1]] };
@@ -1976,7 +2006,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       const stamp = isStamp(s.kind);
       draggingSymbol = stamp;
       canvas.style.touchAction = 'none';
-      active = { tool: 'shape', id: s.id, stamp, mode: s.kind === 'arrow' ? (arrowPart(s, p) || 'shaft') : 'move', x: p[0], y: p[1], x0: p[0], y0: p[1], ox: s.x, oy: s.y, ox2: s.x2, oy2: s.y2, moved: false, origin: clone(doc) };
+      active = { tool: 'shape', id: s.id, kind: s.kind, stamp, mode: s.kind === 'arrow' ? (arrowPart(s, p) || 'shaft') : 'move', x: p[0], y: p[1], x0: p[0], y0: p[1], ox: s.x, oy: s.y, ox2: s.x2, oy2: s.y2, moved: false, origin: clone(doc) };
       paint();
     };
     if (tool === 'dim') {
@@ -2395,6 +2425,11 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
         const marker = (doc.markers || []).find((m) => m.id === act.id);
         if (marker) openForm('marker', marker.note || '');
       } else paint();
+    } else if (act.tool === 'fotopin') {
+      await setzeFotoPin(act.x0, act.y0);
+    } else if (act.tool === 'shape' && !act.moved && act.kind === 'fotopin') {
+      const pin = (doc.shapes || []).find((s) => s.id === act.id);
+      oeffneFotoPin(pin);
     } else if (act.tool === 'symbol') {
       const raw = act.raw || [act.x0, act.y0];
       const dragged = cssDist(act.x0, act.y0, raw[0], raw[1]) > 14;
@@ -2575,6 +2610,26 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     msg = 'Punkte prüfen und bei Bedarf ziehen, dann Fertig.';
     paint();
   });
+  async function setzeFotoPin(x, y) {
+    if (!fotos.length) { msg = 'Dieses Projekt hat noch keine Fotos.'; paint(); return; }
+    const buttons = fotos.slice(0, 12).map((f, i) => ({ label: (f.caption || `Foto ${i + 1}`).slice(0, 42), value: f.id }));
+    buttons.push({ label: 'Abbrechen', value: null });
+    const wahl = await modal({ title: 'Foto für den Pin', html: '<p>Welches Projektfoto soll an dieser Stelle liegen?</p>', buttons });
+    if (!wahl) return;
+    const nr = (doc.shapes || []).filter((s) => s.kind === 'fotopin').reduce((m, s) => Math.max(m, +s.nr || 0), 0) + 1;
+    await commit(addShape(doc, { kind: 'fotopin', x, y, d: 0.05, nr, photoId: wahl, symbol: true, text: String(nr) }));
+    selectedShape = doc.shapes?.at(-1)?.id || null;
+    detail = 'shape';
+    msg = `Foto-Pin ${nr} gesetzt.`;
+    paint();
+  }
+  function oeffneFotoPin(pin) {
+    if (!pin) return;
+    const da = fotos.some((f) => f.id === pin.photoId);
+    if (!da) { msg = 'Das verknüpfte Foto ist nicht mehr vorhanden.'; paint(); return; }
+    if (onOpenPhoto) onOpenPhoto(pin.photoId);
+    else location.hash = `#/photo/${pin.photoId}`;
+  }
   el.querySelector('#draw-pen').onclick = () => { tool = 'pen'; paint(); };
   el.querySelector('#draw-line').onclick = () => { tool = 'line'; lineDash = false; paint(); };
   el.querySelector('#draw-erase').onclick = () => {
@@ -2585,6 +2640,11 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   el.querySelector('#draw-free').onclick = () => { tool = 'free'; lineDash = true; paint(); };
   el.querySelector('#draw-edit').onclick = () => { tool = 'edit'; paint(); };
   el.querySelector('#draw-text').onclick = () => { tool = 'text'; paint(); };
+  el.querySelector('#draw-pin').onclick = () => {
+    tool = 'fotopin';
+    msg = fotos.length ? 'Foto-Pin: Stelle auf der Skizze antippen, dann das Foto wählen.' : 'Foto-Pin: Dieses Projekt hat noch keine Fotos.';
+    paint();
+  };
   el.querySelector('#lineNames').addEventListener('click', async (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
     if (b.dataset.favDel) { favAsk = b.dataset.favDel; paint(); return; }
@@ -3003,7 +3063,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       return layoutMeasureLabels(items).map((l) => ({ id: l.id, x: l.x, y: l.y, text: l.text, inside: pointInFace(doc, l.x, l.y) }));
     },
     edgeEnds: () => doc.edges.map((e) => { const a = nodeById(doc, e.a), b = nodeById(doc, e.b); const look = edgeLook(e); return { label: e.label, name: e.name || '', title: edgeTitle(e), measureText: namedMeasure(e), x1: a?.x, y1: a?.y, x2: b?.x, y2: b?.y, free: !!e.free, m: e.measure ? e.measure.value : null, unit: e.measure?.unit || null, color: look.color, dash: look.dash }; }),
-    shapes: () => (doc.shapes || []).map((s) => ({ kind: s.kind, x: s.x, y: s.y, x2: s.x2, y2: s.y2, text: s.text || '', side: s.side === -1 ? -1 : 1, w: s.w, h: s.h, d: s.d, color: s.color, dash: !!s.dash, symbol: !!s.symbol })),
+    shapes: () => (doc.shapes || []).map((s) => ({ kind: s.kind, x: s.x, y: s.y, x2: s.x2, y2: s.y2, text: s.text || '', side: s.side === -1 ? -1 : 1, w: s.w, h: s.h, d: s.d, color: s.color, dash: !!s.dash, symbol: !!s.symbol, nr: s.nr || 0, photoId: s.photoId || '' })),
     legend: () => legendItems(doc).map((item) => item.name),
     dims: () => (doc.dims || []).map((d) => ({ ...d, text: dimCaption(d) })),
     markers: () => (doc.markers || []).map((m) => ({ ...m })),
