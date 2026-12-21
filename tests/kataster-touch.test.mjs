@@ -57,9 +57,12 @@ try {
       await page.locator('#kPreview').screenshot({ path: join(art, 'baudoku-kataster-vorschau-390.png') });
     }
     await page.locator('#kTake').click();
-    await page.locator('#sheetList .t', { hasText: 'blanko' }).waitFor({ timeout: 40000 });
+    await page.waitForFunction(() => /#\/sheet\//.test(location.hash) && window.__baudoku.draw, null, { timeout: 40000 });
+    await page.locator('#drawBack').click();
+    await page.locator('#sheetList .t', { hasText: 'Blanko' }).waitFor({ timeout: 40000 });
+    assert.equal(await page.locator('#sheetList .t', { hasText: 'mit Luftbild' }).count(), 1);
     assert.equal(await page.locator('#sheetList .t', { hasText: 'mit Maßen' }).count(), 0);
-    assert.equal(await page.locator('#sheetList .t').count(), 1);
+    assert.equal(await page.locator('#sheetList .t').count(), 2);
     if (tag === '390') {
       await page.evaluate(() => { const t = document.querySelector('#toast'); if (t) t.style.display = 'none'; });
       await page.screenshot({ path: join(art, 'baudoku-kataster-ergebnis-390.png') });
@@ -70,7 +73,7 @@ try {
       const fold = page.locator('#draw-fold');
       if (await fold.isVisible()) await fold.click();
     }
-    await oeffne('blanko');
+    await oeffne('Blanko');
     const leer = await page.evaluate(() => window.__baudoku.draw.edgeEnds().map((e) => e.m).filter((n) => n != null));
     assert.equal(leer.length, 0);
     const kanten = await page.evaluate(() => window.__baudoku.draw.edges());
@@ -94,7 +97,7 @@ try {
       assert.doesNotMatch(text, /dl-de\/zero/);
       assert.doesNotMatch(text, /Geobasis NRW/);
       assert.doesNotMatch(text, /mit Maßen/);
-      assert.match(text, /blanko/);
+      assert.match(text, /Blanko/);
       assert.match(text, /Norden ist oben/);
       execFileSync('pdftoppm', ['-png', '-r', '110', pdfPath, join(art, 'baudoku-kataster-pdf')]);
     }

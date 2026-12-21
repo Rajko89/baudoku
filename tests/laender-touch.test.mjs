@@ -87,8 +87,10 @@ try {
     await page.evaluate(() => { const t = document.querySelector('#toast'); if (t) t.style.display = 'none'; });
     await page.locator('#kPreview').screenshot({ path: join(art, `baudoku-hh-vorschau-${tag}.png`) });
     await tippen(page, page.locator('#kTake'));
-    await page.locator('#sheetList .t', { hasText: 'blanko' }).waitFor({ timeout: 50000 });
-    await page.locator('#sheetList .t', { hasText: 'blanko' }).click();
+    await page.waitForFunction(() => /#\/sheet\//.test(location.hash), null, { timeout: 50000 });
+    await page.locator('#drawBack').click();
+    await page.locator('#sheetList .t', { hasText: 'Blanko' }).waitFor({ timeout: 50000 });
+    await page.locator('#sheetList .t', { hasText: 'Blanko' }).click();
     await page.waitForFunction(() => window.__baudoku.draw && document.querySelector('#drawCanvas')?.getBoundingClientRect().height > 80);
     const attr = await page.evaluate(() => window.__baudoku.draw.attribution());
     assert.match(attr, /LGV/);
