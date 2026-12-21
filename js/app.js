@@ -16,11 +16,11 @@ import { gebaeudeAus, GEBAEUDE_FELDER } from './gebaeude.js';
 import { DACHFORMEN, dachVorschau, dachZeichnung, dachform } from './dachformen.js';
 import { AUFMASS_FORMEN, aufmassForm, aufmassFelder, aufmassVorschau, ergaenzeAufmass, aufmassZeichnung, kennzahlenText, komma } from './aufmass-blatt.js';
 import { baueModell, mount3d } from './aufmass-3d.js';
-import { ladeKiEinstellungen, speichereKiEinstellungen, loescheKiSchluessel, KI_MODELLE, KI_MODELL_STANDARD, KI_TYPEN, flaechenListe, frageGemini, testeVerbindung, promptAufbauten, promptSkizze, parseAufbautenAntwort, parseSkizzeAntwort, zaehleTreffer, setzeAufbauten, grundskizzeAusKi, komprimiereBild } from './ki.js';
+import { ladeKiEinstellungen, speichereKiEinstellungen, loescheKiSchluessel, KI_MODELLE, KI_MODELL_STANDARD, KI_MAX_FOTOS, KI_TYPEN, flaechenListe, frageGemini, testeVerbindung, promptAufbauten, promptSkizze, parseAufbautenAntwort, parseSkizzeAntwort, zaehleTreffer, setzeAufbauten, grundskizzeAusKi, komprimiereBild, komprimierungFuer } from './ki.js';
 import { sichtbareProjekte, istArchiv } from './archiv.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.10.4';
+const APP_VERSION = 'baudoku-v1.10.5';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -748,14 +748,18 @@ async function speichereZielDoc(kind, rec, doc) {
 function fotoWahlHtml(photos, gewaehlt) {
   return `<div class="ki-fotos">${photos.map((p) => `<button type="button" class="ki-foto${gewaehlt.has(p.id) ? ' on' : ''}" data-foto="${esc(p.id)}"><img alt="" src="${url(p.thumb || p.stamped || p.original)}"><span class="small">${esc(p.caption || 'Foto')}</span></button>`).join('') || '<p class="small">Noch keine Projektfotos.</p>'}</div>`;
 }
+function fotoZahlText(n) {
+  return `${n} / ${KI_MAX_FOTOS} Fotos gewählt`;
+}
 async function bilderAusWahl(photos, ids, dateien) {
+  const stufe = komprimierungFuer(ids.length + dateien.length);
   const out = [];
   for (const id of ids) {
     const p = photos.find((x) => x.id === id);
-    if (p) out.push(await komprimiereBild(p.stamped || p.original));
+    if (p) out.push(await komprimiereBild(p.stamped || p.original, stufe.maxKante, stufe.qualitaet));
   }
-  for (const f of dateien) out.push(await komprimiereBild(f));
-  return out.slice(0, 4);
+  for (const f of dateien) out.push(await komprimiereBild(f, stufe.maxKante, stufe.qualitaet));
+  return out.slice(0, KI_MAX_FOTOS);
 }
 async function viewKiAufbauten(kind, id) {
   const ziel = await ladeZielDoc(kind, id);
@@ -767,10 +771,10 @@ async function viewKiAufbauten(kind, id) {
   let treffer = [];
   APP.innerHTML = header('Aufbauten erkennen', { back: ziel.zurueck, right: `<button class="ib" data-nav="#/settings" aria-label="KI-Einstellungen">⚙</button>` }) +
     `<main>
-      <div class="card"><p class="small">1 bis 4 Fotos wählen. Der Gemini-Schlüssel liegt nur lokal auf diesem Gerät.</p>
+      <div class="card"><p class="small">1 bis 12 Fotos wählen. Der Gemini-Schlüssel liegt nur lokal auf diesem Gerät.</p>
         <div id="kiFotos">${fotoWahlHtml(photos, gewaehlt)}</div>
         <div class="grid2" style="margin-top:8px"><button type="button" class="btn" id="kiDatei">Vom Gerät</button><button type="button" class="btn" id="kiCam">Kamera</button></div>
-        <p class="small" id="kiDateiStand">Keine neuen Dateien.</p>
+        <p class="small" id="kiDateiStand">0 / 12 Fotos gewählt</p>
       </div>
       <div class="card">
         <label class="f">Aufnahmeart<select class="inp" id="kiArt"><option value="oben">Von oben (Drohne / Luftbild)</option><option value="boden">Vom Boden (Handy-Fotos pro Dachfläche)</option></select></label>
@@ -785,11 +789,11 @@ async function viewKiAufbauten(kind, id) {
     $('#kiFotos').innerHTML = fotoWahlHtml(photos, gewaehlt);
     $$('#kiFotos [data-foto]').forEach((b) => b.onclick = () => {
       if (gewaehlt.has(b.dataset.foto)) gewaehlt.delete(b.dataset.foto);
-      else if (gewaehlt.size + dateien.length < 4) gewaehlt.add(b.dataset.foto);
+      else if (gewaehlt.size + dateien.length < KI_MAX_FOTOS) gewaehlt.add(b.dataset.foto);
       standFotos();
     });
     const n = gewaehlt.size + dateien.length;
-    $('#kiDateiStand').textContent = dateien.length ? `${dateien.length} neue Datei(en), zusammen ${n} Foto(s).` : `${n} Foto(s) gewählt.`;
+    $('#kiDateiStand').textContent = fotoZahlText(n) + (dateien.length ? ` · ${dateien.length} neu vom Gerät` : '');
     const art = $('#kiArt').value;
     $('#kiDrehBox').hidden = art !== 'oben';
     $('#kiFlaechen').hidden = art !== 'boden';
@@ -800,7 +804,7 @@ async function viewKiAufbauten(kind, id) {
   };
   standFotos();
   $('#kiArt').onchange = standFotos;
-  const nimmDateien = (files) => { dateien = [...dateien, ...files].slice(0, Math.max(0, 4 - gewaehlt.size)); standFotos(); };
+  const nimmDateien = (files) => { dateien = [...dateien, ...files].slice(0, Math.max(0, KI_MAX_FOTOS - gewaehlt.size)); standFotos(); };
   $('#kiDatei').onclick = () => $('#in-ki').click();
   $('#kiCam').onclick = () => $('#in-ki-cam').click();
   $('#in-ki').onchange = () => { nimmDateien([...($('#in-ki').files || [])]); $('#in-ki').value = ''; };
@@ -808,7 +812,7 @@ async function viewKiAufbauten(kind, id) {
   $('#kiLos').onclick = async () => {
     const msg = $('#kiMsg');
     const n = gewaehlt.size + dateien.length;
-    if (n < 1 || n > 4) { msg.textContent = 'Bitte 1 bis 4 Fotos wählen.'; return; }
+    if (n < 1 || n > KI_MAX_FOTOS) { msg.textContent = 'Bitte 1 bis 12 Fotos wählen.'; return; }
     msg.textContent = 'Fotos werden vorbereitet …';
     try {
       const bilder = await bilderAusWahl(photos, [...gewaehlt], dateien);
@@ -844,9 +848,10 @@ async function viewKiSkizze(pid) {
   let erkannt = null;
   APP.innerHTML = header('Skizze aus Fotos (KI)', { back: `#/p/${pid}?tab=sketches`, right: `<button class="ib" data-nav="#/settings" aria-label="KI-Einstellungen">⚙</button>` }) +
     `<main>
-      <div class="card"><p class="small">1 bis 4 Fotos: Luftbild von oben oder Ansichten rund ums Haus. Ein Referenzmaß ist optional.</p>
+      <div class="card"><p class="small">1 bis 12 Fotos: Luftbild von oben oder Ansichten rund ums Haus. Ein Referenzmaß ist optional.</p>
         <div id="kiFotos">${fotoWahlHtml(photos, gewaehlt)}</div>
         <div class="grid2" style="margin-top:8px"><button type="button" class="btn" id="kiDatei">Vom Gerät</button><button type="button" class="btn" id="kiCam">Kamera</button></div>
+        <p class="small" id="kiDateiStand">0 / 12 Fotos gewählt</p>
         <label class="f">Referenzmaß Trauflänge (m), optional<input class="inp" id="kiRef" inputmode="decimal" placeholder="z. B. 12,5"></label>
         <button type="button" class="btn primary block" id="kiLos">Fotos auswerten</button>
         <p class="small" id="kiMsg"></p>
@@ -857,19 +862,20 @@ async function viewKiSkizze(pid) {
     $('#kiFotos').innerHTML = fotoWahlHtml(photos, gewaehlt);
     $$('#kiFotos [data-foto]').forEach((b) => b.onclick = () => {
       if (gewaehlt.has(b.dataset.foto)) gewaehlt.delete(b.dataset.foto);
-      else if (gewaehlt.size + dateien.length < 4) gewaehlt.add(b.dataset.foto);
+      else if (gewaehlt.size + dateien.length < KI_MAX_FOTOS) gewaehlt.add(b.dataset.foto);
       standFotos();
     });
+    $('#kiDateiStand').textContent = fotoZahlText(gewaehlt.size + dateien.length) + (dateien.length ? ` · ${dateien.length} neu vom Gerät` : '');
   };
   standFotos();
   $('#kiDatei').onclick = () => $('#in-ki').click();
   $('#kiCam').onclick = () => $('#in-ki-cam').click();
-  $('#in-ki').onchange = () => { dateien = [...dateien, ...($('#in-ki').files || [])].slice(0, Math.max(0, 4 - gewaehlt.size)); $('#in-ki').value = ''; standFotos(); };
-  $('#in-ki-cam').onchange = () => { dateien = [...dateien, ...($('#in-ki-cam').files || [])].slice(0, Math.max(0, 4 - gewaehlt.size)); $('#in-ki-cam').value = ''; standFotos(); };
+  $('#in-ki').onchange = () => { dateien = [...dateien, ...($('#in-ki').files || [])].slice(0, Math.max(0, KI_MAX_FOTOS - gewaehlt.size)); $('#in-ki').value = ''; standFotos(); };
+  $('#in-ki-cam').onchange = () => { dateien = [...dateien, ...($('#in-ki-cam').files || [])].slice(0, Math.max(0, KI_MAX_FOTOS - gewaehlt.size)); $('#in-ki-cam').value = ''; standFotos(); };
   $('#kiLos').onclick = async () => {
     const msg = $('#kiMsg');
     const n = gewaehlt.size + dateien.length;
-    if (n < 1 || n > 4) { msg.textContent = 'Bitte 1 bis 4 Fotos wählen.'; return; }
+    if (n < 1 || n > KI_MAX_FOTOS) { msg.textContent = 'Bitte 1 bis 12 Fotos wählen.'; return; }
     msg.textContent = 'Fotos werden ausgewertet …';
     try {
       const bilder = await bilderAusWahl(photos, [...gewaehlt], dateien);

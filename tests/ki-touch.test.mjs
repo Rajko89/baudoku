@@ -64,7 +64,7 @@ try {
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
       const body = route.request().postData() || '';
-      const payload = body.includes('Erkenne die Dachform') ? antwortSkizze : body.includes('Antworte nur mit diesem JSON') ? { candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }] } : antwortAufbauten;
+      const payload = body.includes('dachform') ? antwortSkizze : body.includes('Antworte nur mit diesem JSON') ? { candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }] } : antwortAufbauten;
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
     });
     if (pointer === 'touch') await arm(page);

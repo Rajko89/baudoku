@@ -3,11 +3,14 @@ import { evaluateFaces, nodeById, addShape } from './plan.js';
 import { dachZeichnung } from './dachformen.js';
 const SYMBOL_LABEL = {
   velux: 'VELUX Fenster', gaube: 'Gaube', kamin: 'Kamin', lichtkuppel: 'Lichtkuppel', dachausstieg: 'Dachausstieg',
+  gully: 'Ablauf', rwa: 'RWA Lichtkuppel', sekurant: 'Sekuranten', regenfallrohr: 'Regenfallrohr',
 };
+const TINY_KI = new Set(['gully', 'regenfallrohr', 'sekurant']);
 
 export const KI_SPEICHER = 'baudoku-ki';
 export const KI_MODELL_STANDARD = 'gemini-3.5-flash-lite';
 export const KI_MODELLE = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'];
+export const KI_MAX_FOTOS = 12;
 const KI_MODELLE_ALT = new Set(['gemini-2.5-flash', 'gemini-2.0-flash']);
 export const KI_TYPEN = {
   velux: 'VELUX Fenster',
@@ -15,6 +18,10 @@ export const KI_TYPEN = {
   kamin: 'Kamin',
   lichtkuppel: 'Lichtkuppel',
   dachausstieg: 'Dachausstieg',
+  gully: 'Ablauf',
+  rwa: 'RWA Lichtkuppel',
+  sekurant: 'Sekuranten',
+  regenfallrohr: 'Regenfallrohr',
 };
 export const KI_DACHFORMEN = {
   satteldach: { id: 'satteldach', name: 'Satteldach' },
@@ -33,7 +40,18 @@ const TYP_ALIAS = {
   kamin: 'kamin', schornstein: 'kamin', esse: 'kamin',
   lichtkuppel: 'lichtkuppel', kuppel: 'lichtkuppel',
   dachausstieg: 'dachausstieg', da: 'dachausstieg', ausstieg: 'dachausstieg',
+  gully: 'gully', ablauf: 'gully', dachablauf: 'gully',
+  rwa: 'rwa', 'rwa lichtkuppel': 'rwa', rwalichtkuppel: 'rwa',
+  sekurant: 'sekurant', sekuranten: 'sekurant',
+  regenfallrohr: 'regenfallrohr', fallrohr: 'regenfallrohr', regenrohr: 'regenfallrohr',
 };
+
+export function komprimierungFuer(anzahl) {
+  const n = Number(anzahl) || 0;
+  if (n >= 9) return { maxKante: 896, qualitaet: 0.72 };
+  if (n >= 5) return { maxKante: 1024, qualitaet: 0.76 };
+  return { maxKante: 1280, qualitaet: 0.82 };
+}
 
 export function ladeKiEinstellungen(speicher = globalThis.localStorage) {
   try {
@@ -108,7 +126,17 @@ export function parseAufbauten(liste) {
 export function parseAufbautenAntwort(raw) {
   const data = typeof raw === 'string' ? parseGeminiJson(raw) : raw;
   if (!data || typeof data !== 'object') throw new Error('Die KI-Antwort war ungültig.');
-  return parseAufbauten(data.aufbauten || data.objects || data.treffer);
+  return fuehreDublettenZusammen(parseAufbauten(data.aufbauten || data.objects || data.treffer));
+}
+
+export function fuehreDublettenZusammen(treffer, abstand = 0.08) {
+  const out = [];
+  for (const t of treffer || []) {
+    const nah = out.find((o) => o.typ === t.typ && Math.hypot(o.x - t.x, o.y - t.y) <= abstand && (o.flaeche == null || t.flaeche == null || o.flaeche === t.flaeche));
+    if (!nah) { out.push({ ...t }); continue; }
+    if ((t.konfidenz || 0) > (nah.konfidenz || 0)) Object.assign(nah, t);
+  }
+  return out;
 }
 
 export function dachformAusText(wert) {
@@ -139,7 +167,7 @@ export function parseSkizzeAntwort(raw) {
     dachform,
     name: KI_DACHFORMEN[dachform].name,
     verhaeltnis: { laenge, breite, wert: laenge / breite },
-    aufbauten: parseAufbauten(data.aufbauten || data.objects),
+    aufbauten: fuehreDublettenZusammen(parseAufbauten(data.aufbauten || data.objects)),
   };
 }
 
@@ -219,17 +247,24 @@ export function promptAufbauten({ art, flaechen = [] }) {
   const lage = art === 'boden'
     ? `Die Fotos sind vom Boden, jeweils eine Dachfläche. Ordne jedes Objekt der genannten Fläche zu. ${flaechen.map((f, i) => `Foto ${i + 1}: Fläche ${f}`).join('; ')}.`
     : 'Das Foto ist eine Draufsicht von oben. x=0 links, x=1 rechts, y=0 oben, y=1 unten auf dem Bild.';
-  return `Du bist ein Dachdecker-Assistent. Erkenne nur diese Aufbauten: velux, gaube, kamin, lichtkuppel, dachausstieg.
+  return `Du bist ein Dachdecker-Assistent. Werte alle mitgeschickten Fotos gemeinsam aus verschiedenen Perspektiven aus.
+Erkenne nur diese Aufbauten mit genau diesen typ-Werten: velux, gaube, kamin, lichtkuppel, dachausstieg, gully, rwa, sekurant, regenfallrohr.
+gully ist der Ablauf, rwa die RWA-Lichtkuppel, sekurant die Sekuranten, regenfallrohr das Regenfallrohr.
 ${lage}
+Wenn derselbe Aufbau auf mehreren Fotos zu sehen ist, führe ihn zu einem Treffer zusammen und zähle ihn nicht doppelt.
 Für jedes Objekt: typ, x und y zwischen 0 und 1, kurze beschreibung, konfidenz 0 bis 1, foto (0-basiert), flaeche (1-basiert, falls bekannt).
 Antworte nur mit JSON: {"aufbauten":[{"typ":"velux","x":0.3,"y":0.4,"beschreibung":"...","konfidenz":0.8,"foto":0,"flaeche":1}]}`;
 }
 
 export function promptSkizze() {
-  return `Du bist ein Dachdecker-Assistent. Erkenne die Dachform eines Hauses aus den Fotos.
+  return `Du bist ein Dachdecker-Assistent. Werte alle mitgeschickten Fotos gemeinsam aus verschiedenen Perspektiven aus.
+Leite Dachform und Seitenverhältnis aus allen Ansichten zusammen ab, nicht nur aus einem einzelnen Foto.
 Erlaubte Werte für dachform: satteldach, walmdach, krueppelwalm, pultdach, mansard, winkeldach, flach-rechteck, flach-l.
 Schätze das Seitenverhältnis Länge zu Breite nur als Verhältnis, keine erfundenen Metermaße.
-Erkenne Aufbauten: velux, gaube, kamin, lichtkuppel, dachausstieg mit x,y zwischen 0 und 1 auf der Draufsicht (x links nach rechts, y oben nach unten).
+Erkenne Aufbauten mit genau diesen typ-Werten: velux, gaube, kamin, lichtkuppel, dachausstieg, gully, rwa, sekurant, regenfallrohr.
+gully ist der Ablauf, rwa die RWA-Lichtkuppel, sekurant die Sekuranten, regenfallrohr das Regenfallrohr.
+Wenn derselbe Aufbau auf mehreren Fotos zu sehen ist, führe ihn zu einem Treffer zusammen und zähle ihn nicht doppelt.
+x,y zwischen 0 und 1 auf der Draufsicht (x links nach rechts, y oben nach unten).
 Antworte nur mit JSON: {"dachform":"satteldach","verhaeltnis":{"laenge":1.5,"breite":1},"aufbauten":[{"typ":"kamin","x":0.5,"y":0.4,"beschreibung":"...","konfidenz":0.7}]}`;
 }
 
@@ -291,7 +326,8 @@ export function punktAufFlaeche(doc, flaecheNr, x, y) {
 }
 
 export function symbolFuer(typ, x, y) {
-  return { kind: typ, x, y, d: 0.035, text: SYMBOL_LABEL[typ] || KI_TYPEN[typ] || typ, color: '#111111', symbol: true };
+  const farbe = typ === 'gully' ? '#4dabf7' : typ === 'regenfallrohr' ? '#1864ab' : typ === 'sekurant' ? '#2b8a3e' : '#111111';
+  return { kind: typ, x, y, d: TINY_KI.has(typ) ? 0.018 : 0.035, text: SYMBOL_LABEL[typ] || KI_TYPEN[typ] || typ, color: farbe, symbol: true };
 }
 
 export function setzeAufbauten(doc, treffer, { art = 'oben', drehung = 0, fotoFlaechen = [] } = {}) {

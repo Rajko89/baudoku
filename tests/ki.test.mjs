@@ -5,6 +5,7 @@ import {
   klemme01, drehePunkt, punktVonOben, punktAufFlaeche, flaechenListe,
   setzeAufbauten, grundskizzeAusKi, geminiFehler, zaehleTreffer, geminiKoerper,
   ladeKiEinstellungen, KI_MODELL_STANDARD, KI_MODELLE, KI_SPEICHER,
+  KI_MAX_FOTOS, komprimierungFuer, typAus, promptAufbauten, promptSkizze, symbolFuer, fuehreDublettenZusammen,
 } from '../js/ki.js';
 import { dachZeichnung } from '../js/dachformen.js';
 import { evaluateFaces } from '../js/plan.js';
@@ -109,4 +110,32 @@ test('404 und andere HTTP-Fehler nennen Status und Google-Detail ohne Schlüssel
   const andere = geminiFehler({ status: 400, text: JSON.stringify({ error: { message: 'Invalid JSON payload' } }) });
   assert.match(andere, /HTTP 400/);
   assert.match(andere, /Invalid JSON payload/);
+});
+
+test('bis zu 12 Fotos, stärkere Kompression und neue Symbol-Aliase', () => {
+  assert.equal(KI_MAX_FOTOS, 12);
+  assert.deepEqual(komprimierungFuer(4), { maxKante: 1280, qualitaet: 0.82 });
+  assert.deepEqual(komprimierungFuer(6), { maxKante: 1024, qualitaet: 0.76 });
+  assert.deepEqual(komprimierungFuer(9), { maxKante: 896, qualitaet: 0.72 });
+  assert.deepEqual(komprimierungFuer(12), { maxKante: 896, qualitaet: 0.72 });
+  assert.equal(typAus('Ablauf'), 'gully');
+  assert.equal(typAus('Gully'), 'gully');
+  assert.equal(typAus('RWA Lichtkuppel'), 'rwa');
+  assert.equal(typAus('Sekuranten'), 'sekurant');
+  assert.equal(typAus('Regenfallrohr'), 'regenfallrohr');
+  assert.equal(symbolFuer('gully', 0.2, 0.3).kind, 'gully');
+  assert.equal(symbolFuer('gully', 0.2, 0.3).text, 'Ablauf');
+  assert.equal(symbolFuer('rwa', 0.2, 0.3).d, 0.035);
+  assert.equal(symbolFuer('regenfallrohr', 0.2, 0.3).d, 0.018);
+  const zusammen = fuehreDublettenZusammen([
+    { typ: 'kamin', x: 0.5, y: 0.5, konfidenz: 0.4 },
+    { typ: 'kamin', x: 0.52, y: 0.49, konfidenz: 0.9 },
+    { typ: 'velux', x: 0.2, y: 0.2, konfidenz: 0.8 },
+  ]);
+  assert.equal(zusammen.length, 2);
+  assert.equal(zusammen.find((t) => t.typ === 'kamin').konfidenz, 0.9);
+  assert.match(promptAufbauten({ art: 'oben' }), /gemeinsam/);
+  assert.match(promptAufbauten({ art: 'oben' }), /nicht doppelt/);
+  assert.match(promptSkizze(), /allen Ansichten/);
+  assert.match(promptSkizze(), /regenfallrohr/);
 });
