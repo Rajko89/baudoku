@@ -16,10 +16,11 @@ import { gebaeudeAus, GEBAEUDE_FELDER } from './gebaeude.js';
 import { DACHFORMEN, dachVorschau, dachZeichnung, dachform } from './dachformen.js';
 import { AUFMASS_FORMEN, aufmassForm, aufmassFelder, aufmassVorschau, ergaenzeAufmass, aufmassZeichnung, kennzahlenText, komma } from './aufmass-blatt.js';
 import { baueModell, mount3d } from './aufmass-3d.js';
+import { ladeKiEinstellungen, speichereKiEinstellungen, loescheKiSchluessel, KI_MODELLE, KI_MODELL_STANDARD, KI_TYPEN, flaechenListe, frageGemini, testeVerbindung, promptAufbauten, promptSkizze, parseAufbautenAntwort, parseSkizzeAntwort, zaehleTreffer, setzeAufbauten, grundskizzeAusKi, komprimiereBild } from './ki.js';
 import { sichtbareProjekte, istArchiv } from './archiv.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.10.1';
+const APP_VERSION = 'baudoku-v1.10.2';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -60,6 +61,8 @@ async function route() {
     if (parts[0] === 'aufmass' && parts[2]) return await viewAufmassBlatt(parts[1], parts[2], q);
     if (parts[0] === 'aufmass') return await viewAufmassFormen(parts[1]);
     if (parts[0] === 'aufmass3d') return await viewAufmass3d(parts[1]);
+    if (parts[0] === 'ki-aufbauten') return await viewKiAufbauten(parts[1], parts[2]);
+    if (parts[0] === 'ki-skizze') return await viewKiSkizze(parts[1]);
     go('#/');
   } catch (e) { console.error(e); APP.innerHTML = `<main><div class="card">Fehler: ${esc(e.message)}</div><a class="btn" href="#/">Zur Übersicht</a></main>`; }
 }
@@ -506,6 +509,7 @@ async function viewProject(pid, tab, q) {
       <button class="btn block" id="pdfSketch" style="margin-top:8px">Skizze aus PDF</button>
       <button class="btn block" id="dachform" style="margin-top:8px">Vorlage nach Dachform</button>
       <button class="btn block" id="aufmassSkizze" style="margin-top:8px">Skizze aus Aufmaß</button>
+      <button class="btn block" id="kiSkizze" style="margin-top:8px">Skizze aus Fotos (KI)</button>
       <button class="btn block" id="kataster" style="margin-top:8px">Grundriss aus Kataster</button>
       <button class="btn block" id="editPhotos" style="margin-top:8px">Foto bearbeiten</button>
       <div id="copyBox"></div>
@@ -518,6 +522,7 @@ async function viewProject(pid, tab, q) {
     $('#pdfSketch').onclick = () => $('#in-pdf').click();
     $('#dachform').onclick = () => go(`#/dachform/${pid}`);
     $('#aufmassSkizze').onclick = () => go(`#/aufmass/${pid}`);
+    $('#kiSkizze').onclick = () => go(`#/ki-skizze/${pid}`);
     const pdfInput = $('#in-pdf');
     pdfInput.onchange = async () => {
       const file = pdfInput.files && pdfInput.files[0];
@@ -695,6 +700,203 @@ async function viewMeasure(id, q) {
   window.__baudoku.editor = ed;
 }
 
+function kiEinstellungenHtml() {
+  const s = ladeKiEinstellungen();
+  const modelle = [...new Set([s.model, ...KI_MODELLE])];
+  return `<div class="card" id="kiBox"><h3 style="margin:0 0 8px">KI-Bilderkennung</h3>
+    <p class="small">Schlüssel bleibt nur lokal auf diesem Gerät. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Schlüssel bei Google AI Studio holen</a></p>
+    <div class="ki-keyrow"><label class="f">Gemini-API-Schlüssel<input class="inp" id="kiKey" type="password" autocomplete="off" value="${esc(s.key)}" placeholder="Schlüssel einfügen"></label>
+    <button type="button" class="btn" id="kiShow">Anzeigen</button></div>
+    <label class="f">Modell<select class="inp" id="kiModel">${modelle.map((m) => `<option value="${esc(m)}" ${m === s.model ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
+    <label class="f">Anderes Modell<input class="inp" id="kiModelFrei" placeholder="${esc(KI_MODELL_STANDARD)}" value="${modelle.includes(s.model) ? '' : esc(s.model)}"></label>
+    <div class="grid3"><button type="button" class="btn primary" id="kiSave">Speichern</button><button type="button" class="btn" id="kiTest">Verbindung testen</button><button type="button" class="btn danger" id="kiDel">Schlüssel löschen</button></div>
+    <p class="small" id="kiMsg"></p></div>`;
+}
+function kiStandAusForm() {
+  const frei = ($('#kiModelFrei')?.value || '').trim();
+  return { key: ($('#kiKey')?.value || '').trim(), model: frei || $('#kiModel')?.value || KI_MODELL_STANDARD };
+}
+function bindKiEinstellungen() {
+  if (!$('#kiBox')) return;
+  $('#kiShow').onclick = () => {
+    const inp = $('#kiKey');
+    const zeigen = inp.type === 'password';
+    inp.type = zeigen ? 'text' : 'password';
+    $('#kiShow').textContent = zeigen ? 'Verbergen' : 'Anzeigen';
+  };
+  $('#kiSave').onclick = () => { speichereKiEinstellungen(kiStandAusForm()); toast('KI-Einstellungen gespeichert'); };
+  $('#kiDel').onclick = () => { loescheKiSchluessel(); $('#kiKey').value = ''; toast('Schlüssel gelöscht'); };
+  $('#kiTest').onclick = async () => {
+    const msg = $('#kiMsg'); msg.textContent = 'Verbindung wird geprüft …';
+    try {
+      speichereKiEinstellungen(kiStandAusForm());
+      await testeVerbindung(ladeKiEinstellungen(), fetch, navigator.onLine);
+      msg.textContent = 'Verbindung erfolgreich.';
+    } catch (e) { msg.textContent = e.message || 'Verbindung fehlgeschlagen.'; }
+  };
+}
+async function ladeZielDoc(kind, id) {
+  if (kind === 'sheet') { const s = await db.get('sheets', id); return s ? { rec: s, doc: s.doc || importLegacyStrokes(s.strokes || []), projectId: s.projectId, zurueck: `#/sheet/${id}` } : null; }
+  const p = await db.get('photos', id);
+  return p ? { rec: p, doc: p.markup?.doc || importLegacyStrokes(p.markup?.strokes || []), projectId: p.projectId, zurueck: `#/draw/${id}` } : null;
+}
+async function speichereZielDoc(kind, rec, doc) {
+  if (kind === 'sheet') { rec.doc = doc; rec.updated = Date.now(); await db.put('sheets', rec); }
+  else { rec.markup = { ...(rec.markup || {}), doc }; await db.put('photos', rec); }
+  await touchProject(rec.projectId);
+}
+function fotoWahlHtml(photos, gewaehlt) {
+  return `<div class="ki-fotos">${photos.map((p) => `<button type="button" class="ki-foto${gewaehlt.has(p.id) ? ' on' : ''}" data-foto="${esc(p.id)}"><img alt="" src="${url(p.thumb || p.stamped || p.original)}"><span class="small">${esc(p.caption || 'Foto')}</span></button>`).join('') || '<p class="small">Noch keine Projektfotos.</p>'}</div>`;
+}
+async function bilderAusWahl(photos, ids, dateien) {
+  const out = [];
+  for (const id of ids) {
+    const p = photos.find((x) => x.id === id);
+    if (p) out.push(await komprimiereBild(p.stamped || p.original));
+  }
+  for (const f of dateien) out.push(await komprimiereBild(f));
+  return out.slice(0, 4);
+}
+async function viewKiAufbauten(kind, id) {
+  const ziel = await ladeZielDoc(kind, id);
+  if (!ziel) return go('#/');
+  const photos = await db.byProject('photos', ziel.projectId);
+  const flaechen = flaechenListe(ziel.doc);
+  const gewaehlt = new Set();
+  let dateien = [];
+  let treffer = [];
+  APP.innerHTML = header('Aufbauten erkennen', { back: ziel.zurueck, right: `<button class="ib" data-nav="#/settings" aria-label="KI-Einstellungen">⚙</button>` }) +
+    `<main>
+      <div class="card"><p class="small">1 bis 4 Fotos wählen. Der Gemini-Schlüssel liegt nur lokal auf diesem Gerät.</p>
+        <div id="kiFotos">${fotoWahlHtml(photos, gewaehlt)}</div>
+        <div class="grid2" style="margin-top:8px"><button type="button" class="btn" id="kiDatei">Vom Gerät</button><button type="button" class="btn" id="kiCam">Kamera</button></div>
+        <p class="small" id="kiDateiStand">Keine neuen Dateien.</p>
+      </div>
+      <div class="card">
+        <label class="f">Aufnahmeart<select class="inp" id="kiArt"><option value="oben">Von oben (Drohne / Luftbild)</option><option value="boden">Vom Boden (Handy-Fotos pro Dachfläche)</option></select></label>
+        <label class="f" id="kiDrehBox">Ausrichtung zur Skizze<select class="inp" id="kiDreh"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+        <div id="kiFlaechen" hidden>${'<p class="small">Jedem Foto eine Dachfläche zuordnen.</p>'}</div>
+        <button type="button" class="btn primary block" id="kiLos">Aufbauten erkennen</button>
+        <p class="small" id="kiMsg"></p>
+      </div>
+      <div class="card" id="kiPrev" hidden></div>
+    </main>`;
+  const standFotos = () => {
+    $('#kiFotos').innerHTML = fotoWahlHtml(photos, gewaehlt);
+    $$('#kiFotos [data-foto]').forEach((b) => b.onclick = () => {
+      if (gewaehlt.has(b.dataset.foto)) gewaehlt.delete(b.dataset.foto);
+      else if (gewaehlt.size + dateien.length < 4) gewaehlt.add(b.dataset.foto);
+      standFotos();
+    });
+    const n = gewaehlt.size + dateien.length;
+    $('#kiDateiStand').textContent = dateien.length ? `${dateien.length} neue Datei(en), zusammen ${n} Foto(s).` : `${n} Foto(s) gewählt.`;
+    const art = $('#kiArt').value;
+    $('#kiDrehBox').hidden = art !== 'oben';
+    $('#kiFlaechen').hidden = art !== 'boden';
+    if (art === 'boden') {
+      const ids = [...gewaehlt];
+      $('#kiFlaechen').innerHTML = `<p class="small">Jedem Foto eine Dachfläche zuordnen.</p>${ids.map((fid, i) => `<label class="f">Foto ${i + 1}<select class="inp" data-fl="${i}">${(flaechen.length ? flaechen : [{ nr: 1, name: 'Fläche 1' }]).map((f) => `<option value="${f.nr}">${esc(f.name)}</option>`).join('')}</select></label>`).join('')}${dateien.map((_, i) => `<label class="f">Neues Foto ${i + 1}<select class="inp" data-fl="${ids.length + i}">${(flaechen.length ? flaechen : [{ nr: 1, name: 'Fläche 1' }]).map((f) => `<option value="${f.nr}">${esc(f.name)}</option>`).join('')}</select></label>`).join('')}`;
+    }
+  };
+  standFotos();
+  $('#kiArt').onchange = standFotos;
+  const nimmDateien = (files) => { dateien = [...dateien, ...files].slice(0, Math.max(0, 4 - gewaehlt.size)); standFotos(); };
+  $('#kiDatei').onclick = () => $('#in-ki').click();
+  $('#kiCam').onclick = () => $('#in-ki-cam').click();
+  $('#in-ki').onchange = () => { nimmDateien([...($('#in-ki').files || [])]); $('#in-ki').value = ''; };
+  $('#in-ki-cam').onchange = () => { nimmDateien([...($('#in-ki-cam').files || [])]); $('#in-ki-cam').value = ''; };
+  $('#kiLos').onclick = async () => {
+    const msg = $('#kiMsg');
+    const n = gewaehlt.size + dateien.length;
+    if (n < 1 || n > 4) { msg.textContent = 'Bitte 1 bis 4 Fotos wählen.'; return; }
+    msg.textContent = 'Fotos werden vorbereitet …';
+    try {
+      const bilder = await bilderAusWahl(photos, [...gewaehlt], dateien);
+      const art = $('#kiArt').value;
+      const fotoFlaechen = $$('#kiFlaechen [data-fl]').map((s) => +s.value);
+      const text = await frageGemini({
+        ...ladeKiEinstellungen(),
+        online: navigator.onLine,
+        prompt: promptAufbauten({ art, flaechen: fotoFlaechen }),
+        bilder,
+      });
+      treffer = parseAufbautenAntwort(text).map((t, i) => ({ ...t, id: 't' + i, an: true, flaeche: t.flaeche || fotoFlaechen[t.foto] || null }));
+      $('#kiPrev').hidden = false;
+      $('#kiPrev').innerHTML = `<h3 style="margin:0 0 8px">Vorschau</h3><p><b>${esc(zaehleTreffer(treffer))}</b></p>
+        ${treffer.map((t) => `<label class="ki-treffer"><input type="checkbox" data-tr="${t.id}" checked><span><b>${esc(t.name)}</b><br><span class="small">${esc(t.beschreibung || 'ohne Beschreibung')}${t.konfidenz != null ? ' · ' + Math.round(t.konfidenz * 100) + ' %' : ''}</span></span></label>`).join('') || '<p class="small">Keine Aufbauten erkannt.</p>'}
+        <button type="button" class="btn primary block" id="kiUebernehmen" style="margin-top:10px">Auf Skizze übernehmen</button>`;
+      $('#kiUebernehmen').onclick = async () => {
+        const wahl = treffer.filter((t) => $('#kiPrev').querySelector(`[data-tr="${t.id}"]`)?.checked);
+        const doc = setzeAufbauten(ziel.doc, wahl, { art, drehung: +$('#kiDreh').value, fotoFlaechen });
+        await speichereZielDoc(kind, ziel.rec, doc);
+        toast('Aufbauten übernommen');
+        go(ziel.zurueck);
+      };
+      msg.textContent = '';
+    } catch (e) { msg.textContent = e.message || 'Erkennung fehlgeschlagen.'; }
+  };
+}
+async function viewKiSkizze(pid) {
+  const project = await db.get('projects', pid); if (!project) return go('#/');
+  const photos = await db.byProject('photos', pid);
+  const gewaehlt = new Set();
+  let dateien = [];
+  let erkannt = null;
+  APP.innerHTML = header('Skizze aus Fotos (KI)', { back: `#/p/${pid}?tab=sketches`, right: `<button class="ib" data-nav="#/settings" aria-label="KI-Einstellungen">⚙</button>` }) +
+    `<main>
+      <div class="card"><p class="small">1 bis 4 Fotos: Luftbild von oben oder Ansichten rund ums Haus. Ein Referenzmaß ist optional.</p>
+        <div id="kiFotos">${fotoWahlHtml(photos, gewaehlt)}</div>
+        <div class="grid2" style="margin-top:8px"><button type="button" class="btn" id="kiDatei">Vom Gerät</button><button type="button" class="btn" id="kiCam">Kamera</button></div>
+        <label class="f">Referenzmaß Trauflänge (m), optional<input class="inp" id="kiRef" inputmode="decimal" placeholder="z. B. 12,5"></label>
+        <button type="button" class="btn primary block" id="kiLos">Fotos auswerten</button>
+        <p class="small" id="kiMsg"></p>
+      </div>
+      <div class="card" id="kiPrev" hidden></div>
+    </main>`;
+  const standFotos = () => {
+    $('#kiFotos').innerHTML = fotoWahlHtml(photos, gewaehlt);
+    $$('#kiFotos [data-foto]').forEach((b) => b.onclick = () => {
+      if (gewaehlt.has(b.dataset.foto)) gewaehlt.delete(b.dataset.foto);
+      else if (gewaehlt.size + dateien.length < 4) gewaehlt.add(b.dataset.foto);
+      standFotos();
+    });
+  };
+  standFotos();
+  $('#kiDatei').onclick = () => $('#in-ki').click();
+  $('#kiCam').onclick = () => $('#in-ki-cam').click();
+  $('#in-ki').onchange = () => { dateien = [...dateien, ...($('#in-ki').files || [])].slice(0, Math.max(0, 4 - gewaehlt.size)); $('#in-ki').value = ''; standFotos(); };
+  $('#in-ki-cam').onchange = () => { dateien = [...dateien, ...($('#in-ki-cam').files || [])].slice(0, Math.max(0, 4 - gewaehlt.size)); $('#in-ki-cam').value = ''; standFotos(); };
+  $('#kiLos').onclick = async () => {
+    const msg = $('#kiMsg');
+    const n = gewaehlt.size + dateien.length;
+    if (n < 1 || n > 4) { msg.textContent = 'Bitte 1 bis 4 Fotos wählen.'; return; }
+    msg.textContent = 'Fotos werden ausgewertet …';
+    try {
+      const bilder = await bilderAusWahl(photos, [...gewaehlt], dateien);
+      const text = await frageGemini({ ...ladeKiEinstellungen(), online: navigator.onLine, prompt: promptSkizze(), bilder });
+      erkannt = parseSkizzeAntwort(text);
+      const ref = parseNum($('#kiRef').value);
+      const hatMass = Number.isFinite(ref) && ref > 0;
+      $('#kiPrev').hidden = false;
+      $('#kiPrev').innerHTML = `<h3 style="margin:0 0 8px">Vorschau</h3>
+        <p><b>${esc(erkannt.name)}</b></p>
+        <p>Grobes Verhältnis Länge zu Breite: ${esc(String(erkannt.verhaeltnis.wert.toFixed(2)).replace('.', ','))}</p>
+        <p>${esc(zaehleTreffer(erkannt.aufbauten))}</p>
+        <p class="small">${hatMass ? 'Die Trauflänge kommt aus dem eingegebenen Referenzmaß. Weitere Maße kannst du in der Skizze prüfen.' : 'Ohne Referenzmaß entstehen keine gemessenen Meterwerte. Die Maße kannst du danach einfach in der Skizze eintragen.'}</p>
+        <button type="button" class="btn primary block" id="kiBauen">Grundskizze erstellen</button>`;
+      $('#kiBauen').onclick = async () => {
+        const gebaut = grundskizzeAusKi(erkannt, hatMass ? ref : null);
+        const sheet = { id: uid(), projectId: pid, created: Date.now(), updated: Date.now(), title: gebaut.name + ' (KI)', width: 1400, height: 1400, strokes: [], doc: gebaut.doc };
+        await db.put('sheets', sheet);
+        await touchProject(pid);
+        toast('Grundskizze erstellt');
+        go(`#/sheet/${sheet.id}`);
+      };
+      msg.textContent = '';
+    } catch (e) { msg.textContent = e.message || 'Auswertung fehlgeschlagen.'; }
+  };
+}
+
 /* ---------- Einstellungen ---------- */
 let installEvt = null; window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
 async function viewSettings() {
@@ -712,6 +914,7 @@ async function viewSettings() {
     <label class="chk"><input type="checkbox" name="pdfStamped" ${s.pdfStamped ? 'checked' : ''}> PDF standardmäßig mit Stempel</label>
     <div class="f">Farbe Kopfleiste<div class="head-colors" id="headColors">${Object.entries(HEADER_COLORS).map(([id, c]) => `<button type="button" data-head="${id}" aria-pressed="${(s.header || 'blue') === id ? 'true' : 'false'}" style="background:${c.bg};color:${c.fg}">${c.name}</button>`).join('')}</div></div>
     <button class="btn primary block" type="submit">Speichern</button></form>
+    ${kiEinstellungenHtml()}
     <div class="card"><h3 style="margin:0 0 8px">Datensicherung</h3><p class="small">Alle Daten liegen nur auf diesem Gerät. Regelmäßig sichern!</p>
     <div class="grid2"><button class="btn" id="bakAll">💾 Alles sichern</button><button class="btn" id="imp">📥 Importieren</button></div>
     <div id="bakOut" style="margin-top:10px"></div></div>
@@ -733,6 +936,7 @@ async function viewSettings() {
     await db.setSetting('app', readForm());
   });
   $('#sf').addEventListener('submit', async e => { e.preventDefault(); await db.setSetting('app', readForm()); toast('Gespeichert'); });
+  bindKiEinstellungen();
   $('#bakAll').onclick = async () => {
     const ps = await db.all('projects'); if (!ps.length) return toast('Keine Projekte');
     const b = $('#bakAll'); b.disabled = true; const out = $('#bakOut'); out.textContent = 'Backup wird erstellt …';

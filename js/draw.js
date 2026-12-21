@@ -853,6 +853,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <button type="button" id="draw-lock"><span>🔒</span>Fixieren</button>
       ${sheet?.aufmass ? '<button type="button" id="draw-aufmass"><span>▤</span>Aufmaß</button><button type="button" id="draw-3d"><span>▣</span>3D-Modell</button>' : (doc.dachform ? '<button type="button" id="draw-dach"><span>⌂</span>Form anpassen</button>' : '')}
       ${photo ? '<button type="button" id="draw-photo"><span>▣</span><b>Foto aus</b></button>' : ''}
+      <button type="button" id="draw-ki"><span>◎</span>Aufbauten erkennen</button>
       <button type="button" id="draw-fold" aria-expanded="true"><span>▾</span>Weniger</button>
     </div>
     <div class="draw-keep" hidden>
@@ -2695,6 +2696,12 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   if (aufmassBtn) aufmassBtn.onclick = () => { location.hash = `#/aufmass/${sheet.projectId}/${sheet.aufmass.form}?sheet=${sheet.id}`; };
   const modellBtn = el.querySelector('#draw-3d');
   if (modellBtn) modellBtn.onclick = () => { location.hash = `#/aufmass3d/${sheet.id}`; };
+  const kiBtn = el.querySelector('#draw-ki');
+  if (kiBtn) kiBtn.onclick = async () => {
+    await persist();
+    if (sheet) location.hash = `#/ki-aufbauten/sheet/${sheet.id}`;
+    else if (photo) location.hash = `#/ki-aufbauten/photo/${photo.id}`;
+  };
   const dachBtn = el.querySelector('#draw-dach');
   if (dachBtn) dachBtn.onclick = async () => {
     const form = dachform(doc.dachform?.id);
