@@ -50,6 +50,15 @@ export function parseNum(s) {
   const expr = () => { let v = term(); while (peek() === '+' || peek() === '-') { const o = s[i++]; const r = term(); v = o === '+' ? v + r : v - r; } return v; };
   try { const v = expr(); if (i !== s.length) return NaN; return v; } catch { return NaN; }
 }
+export function formelPruefung(roh) {
+  const original = String(roh ?? '').trim();
+  if (!original) return { ok: true, leer: true, wert: null, text: '' };
+  if (/[A-Za-zÄÖÜäöüß]/.test(original)) return { ok: false, wert: null, text: 'Die Formel enthält Buchstaben. Erlaubt sind Zahlen und + − × ÷.' };
+  if (/\+\+|--|\*\*|\/\//.test(original.replace(/\s+/g, ''))) return { ok: false, wert: null, text: 'Zwei Rechenzeichen stehen direkt hintereinander.' };
+  const wert = parseNum(original);
+  if (!Number.isFinite(wert)) return { ok: false, wert: null, text: 'Die Formel ist unvollständig oder ungültig.' };
+  return { ok: true, leer: false, wert, text: '' };
+}
 export function safeName(s) { return String(s || 'Projekt').normalize('NFKD').replace(/[äÄ]/g, 'ae').replace(/[öÖ]/g, 'oe').replace(/[üÜ]/g, 'ue').replace(/ß/g, 'ss').replace(/[^\w\-]+/g, '_').replace(/_+/g, '_').slice(0, 60); }
 
 let toastT;
@@ -151,5 +160,5 @@ export async function shareOrDownloadMany(items, title) {
     }
   }
   for (const it of items) downloadBlob(it.blob, it.name);
-  return 'download';
+  return typeof navigator.share === 'function' ? 'download' : 'unavailable';
 }

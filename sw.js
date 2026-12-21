@@ -1,8 +1,8 @@
 // Service Worker: App-Shell offline verfügbar (Cache-first), Daten liegen in IndexedDB.
 // Alle URLs werden relativ zum Skript aufgelöst, damit die App unter einem Unterpfad
 // (z. B. https://rajko89.github.io/baudoku/) funktioniert.
-// v1.10.6: schnelle Navigation nach dem Zeichnen darf die nächste Ansicht nicht mehr überschreiben.
-const VERSION = 'baudoku-v1.10.6';
+// v1.10.7: Aufmaß, Skizze, 3D und PDF rechnen mit derselben Dachfläche.
+const VERSION = 'baudoku-v1.10.7';
 const ASSET_PATHS = [
   './',
   './index.html',
@@ -25,6 +25,8 @@ const ASSET_PATHS = [
   './js/pdf-skizze.js',
   './js/gebaeude.js',
   './js/dachformen.js',
+  './js/dach-rechnen.js',
+  './js/diktat.js',
   './js/aufmass-blatt.js',
   './js/aufmass-3d.js',
   './js/ki.js',

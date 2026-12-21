@@ -751,8 +751,15 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   let pen = startInk(doc, storedInk);
   let lineColor = pen.color;
   let lineDash = false;
+  const undoKey = 'baudoku-undo:' + (sheet?.id || photo?.id || sketch?.id || 'neu');
   let undo = [];
   let redo = [];
+  try {
+    const gespeichert = JSON.parse(sessionStorage.getItem(undoKey) || 'null');
+    if (gespeichert?.undo) undo = gespeichert.undo;
+    if (gespeichert?.redo) redo = gespeichert.redo;
+  } catch { /* Sitzung ohne Verlauf */ }
+  const merkeVerlauf = () => { try { sessionStorage.setItem(undoKey, JSON.stringify({ undo, redo })); } catch { /* voll */ } };
   let snapOn = localStorage.getItem('baudoku-snap') !== '0';
   let symbolSnap = localStorage.getItem('baudoku-symbol-snap') === '1';
   let symbolsOpen = false;
@@ -790,7 +797,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   const el = document.createElement('div');
   el.className = 'draw';
   el.innerHTML = `<header class="hdr"><button type="button" class="ib" id="drawBack" aria-label="Zurück">←</button><h1 id="drawTitle"></h1></header>
-    <div id="drawStage"><canvas id="drawCanvas"></canvas><div id="snapMark" hidden></div><button type="button" id="drawZoom" hidden aria-label="Zoom zurücksetzen">1:1</button>
+    <div id="drawStage"><canvas id="drawCanvas"></canvas><pre id="drawMsg"></pre><div id="snapMark" hidden></div><button type="button" id="drawZoom" hidden aria-label="Zoom zurücksetzen">1:1</button>
     <div id="symbolSize" class="symbol-size" hidden>
       <button type="button" id="sym-smaller" aria-label="Symbol kleiner">−</button>
       <input id="sym-size" type="range" min="35" max="220" step="1" aria-label="Symbolgröße">
@@ -813,9 +820,9 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <button type="button" id="draw-dash">gestrichelt</button>
       ${LINE_COLORS.map((c) => `<button type="button" data-c="${c.hex}" class="swatch${c.hex === '#ffd43b' ? ' yel' : ''}${c.hex.toLowerCase() === '#f57c00' ? ' ora' : ''}${c.hex === '#ffffff' ? ' wht' : ''}">${c.name}</button>`).join('')}
       <div id="arrowLabels" class="arrow-labels" hidden></div>
-      <div id="lineNames" class="arrow-labels" hidden></div>
-    </div></div>
-    <pre id="drawMsg"></pre>
+    </div>
+    <div id="lineNames" class="arrow-labels" hidden></div>
+    </div>
     <form id="drawForm" hidden>
       <input id="drawInput" autocomplete="off">
       <select id="drawUnit"><option value="m">m</option><option value="cm">cm</option><option value="mm">mm</option></select>
@@ -856,7 +863,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       <span class="tool-label">Zeichnen</span>
       <button type="button" id="draw-pen"><span>✎</span>Stift</button>
       <button type="button" id="draw-line" class="on"><span>／</span>Linie</button>
-      <button type="button" id="draw-erase" aria-label="Linie löschen"><span>⌫</span>Linie löschen</button>
+      <button type="button" id="draw-erase" aria-label="Löschmodus"><span>⌫</span>Löschmodus</button>
       <button type="button" id="draw-free"><span>∿</span>Freie Linie</button>
       <button type="button" id="draw-edit"><span>✥</span>Bearbeiten</button>
       <button type="button" id="draw-text"><span>T</span>Text</button>
@@ -880,6 +887,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     </div>`;
   root.appendChild(el);
   el.querySelector('#drawTitle').textContent = title;
+  if (doc.katasterNaeherung) msg = 'Näherungswerte aus Kataster – vor Ort nachmessen';
   const ver = document.createElement('span');
   ver.className = 'sub';
   ver.id = 'drawVer';
@@ -1038,6 +1046,26 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     mark.style.left = (p.x - host.left - 16) + 'px';
     mark.style.top = (p.y - host.top - 16) + 'px';
   }
+  function legeNamenPopover(box, edge) {
+    const a = nodeById(doc, edge.a), b = nodeById(doc, edge.b);
+    const stage = el.querySelector('#drawStage');
+    if (!a || !b || !stage) return;
+    const r = canvas.getBoundingClientRect();
+    const sr = stage.getBoundingClientRect();
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    const cx = r.left - sr.left + (view.ox + mx * view.iw * view.s) / canvas.width * r.width;
+    const cy = r.top - sr.top + (view.oy + my * view.ih * view.s) / canvas.height * r.height;
+    const w = Math.min(280, Math.max(160, sr.width - 16));
+    box.style.width = w + 'px';
+    const h = box.offsetHeight || 96;
+    let left = cx - w / 2;
+    let top = cy + 14;
+    if (top + h > sr.height - 8) top = cy - h - 14;
+    left = Math.max(8, Math.min(left, sr.width - w - 8));
+    top = Math.max(8, Math.min(top, sr.height - h - 8));
+    box.style.left = left + 'px';
+    box.style.top = top + 'px';
+  }
   function paint() {
     layout();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1121,8 +1149,9 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     const nameBox = el.querySelector('#lineNames');
     const lineOn = detail === 'line' ? edgeById(doc, selectedEdge) : null;
     if (nameBox) {
-      nameBox.hidden = !lineOn;
+      nameBox.hidden = !lineOn || !form.hidden;
       nameBox.innerHTML = lineOn ? labelChoices(lineOn.name || '', 'data-line-name') : '';
+      if (lineOn) legeNamenPopover(nameBox, lineOn);
     }
     const sizeBox = el.querySelector('#symbolSize');
     const sized = sizeMode ? (doc.shapes || []).find((s) => s.id === selectedShape && LABELED_KINDS.has(s.kind)) : null;
@@ -1142,8 +1171,13 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
       if (sizeBtn) { sizeBtn.hidden = !labeled; sizeBtn.classList.toggle('on', !!(labeled && sizeMode)); }
     }
     const msgBox = el.querySelector('#drawMsg');
-    if (msgBox) msgBox.hidden = !msg;
-    el.querySelector('#drawMsg').textContent = msg;
+    if (msgBox) {
+      msgBox.hidden = !msg;
+      msgBox.classList.remove('weg');
+      msgBox.textContent = msg;
+      clearTimeout(msgBox._t);
+      if (msg) msgBox._t = setTimeout(() => { msgBox.classList.add('weg'); }, 4200);
+    }
     const ctxBar = el.querySelector('#drawCtx');
     ctxBar.innerHTML = [
       selectedNode ? '<button type="button" id="btn-right" class="btn">rechter Winkel</button>' : '',
@@ -1752,6 +1786,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     undo.push(snapshot);
     if (undo.length > 40) undo.shift();
     redo = [];
+    merkeVerlauf();
   }
   async function commit(next) {
     rememberUndo(clone(doc));
@@ -1762,6 +1797,8 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   function openForm(mode, value) {
     const gen = ++formGen;
     form.hidden = false;
+    const namen = el.querySelector('#lineNames');
+    if (namen) namen.hidden = true;
     form.dataset.mode = mode;
     input.value = value || '';
     const decimal = mode === 'measure' || mode === 'dim';
@@ -2548,6 +2585,28 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
   el.querySelector('#draw-free').onclick = () => { tool = 'free'; lineDash = true; paint(); };
   el.querySelector('#draw-edit').onclick = () => { tool = 'edit'; paint(); };
   el.querySelector('#draw-text').onclick = () => { tool = 'text'; paint(); };
+  el.querySelector('#lineNames').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('button'); if (!b) return;
+    if (b.dataset.favDel) { favAsk = b.dataset.favDel; paint(); return; }
+    if (b.dataset.favNo) { favAsk = ''; paint(); return; }
+    if (b.dataset.favYes) {
+      removeFavorite(localStorage, b.dataset.favYes);
+      favAsk = '';
+      paint();
+      return;
+    }
+    if (!b.dataset.lineName) return;
+    const id = selectedEdge;
+    if (!id) return;
+    const v = b.dataset.lineName;
+    if (v === '__custom') {
+      const cur = edgeById(doc, id);
+      openForm('line-name', cur?.name || '');
+      return;
+    }
+    favAsk = '';
+    await commit(setEdgeName(doc, id, v === '__clear' ? '' : v));
+  });
   el.querySelector('#penBar').addEventListener('click', async (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
     if (b.id === 'btn-arrow-side') {
@@ -2606,7 +2665,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     paint();
   });
   el.querySelector('#draw-measure').onclick = () => { tool = 'measure'; paint(); };
-  el.querySelector('#draw-dim').onclick = () => { tool = 'dim'; symbolsOpen = false; paint(); };
+  el.querySelector('#draw-dim').onclick = () => { tool = 'dim'; symbolsOpen = false; msg = 'Maßkette: ersten Punkt antippen, dann den zweiten. Danach das Maß eintragen.'; paint(); };
   el.querySelector('#draw-symbols').onclick = () => { symbolsOpen = !symbolsOpen; paint(); };
   el.querySelector('#draw-scale').onclick = async () => {
     if (!selectedDim) { msg = 'Zuerst eine Maßkette mit festem Wert antippen.'; paint(); return; }
@@ -2821,6 +2880,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     if (!undo.length) return;
     redo.push(clone(doc));
     doc = undo.pop();
+    merkeVerlauf();
     clearPick();
     ann = [];
     await persist();
@@ -2830,6 +2890,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     if (!redo.length) return;
     undo.push(clone(doc));
     doc = redo.pop();
+    merkeVerlauf();
     clearPick();
     ann = [];
     await persist();

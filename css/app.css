@@ -45,7 +45,8 @@ main{padding:12px 12px calc(110px + var(--safe-b));max-width:900px;margin:0 auto
 .plist .card:active{background:#f7f7f7}
 .plist .th{width:64px;height:64px;border-radius:10px;background:#dfe3e8 center/cover no-repeat;flex:none;display:flex;align-items:center;justify-content:center;font-size:1.6rem;color:#9aa4ae}
 .plist .meta{flex:1;min-width:0}
-.plist .t{font-weight:700;font-size:1.05rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.plist .t{font-weight:700;font-size:1.05rem;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+.plist .meta .small{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
 .small{font-size:.85rem;color:var(--muted)}
 .muted{color:var(--muted)}
 .empty{text-align:center;color:var(--muted);padding:40px 10px}
@@ -197,7 +198,12 @@ body:has(.me) .toast{top:calc(130px + var(--safe-t));bottom:auto}
 #drawZoom{position:absolute;top:8px;right:8px;z-index:6;min-width:56px;min-height:44px;padding:0 12px;border:0;border-radius:12px;background:#0b7285;color:#fff;font:800 1rem/1 system-ui,sans-serif}
 #drawZoom[hidden]{display:none!important}
 #snapMark[hidden]{display:none!important}
-#drawMsg{margin:0;max-height:48px;overflow:auto;background:#111;color:#ffd43b;font:600 12px/1.35 ui-monospace,monospace;padding:4px 8px;white-space:pre-wrap}
+#drawMsg{position:absolute;left:8px;right:8px;top:8px;z-index:7;margin:0;max-height:88px;overflow:auto;background:rgba(17,17,17,.88);color:#ffd43b;font:600 12px/1.35 system-ui,sans-serif;padding:6px 8px;white-space:pre-wrap;border-radius:10px;pointer-events:none}
+#drawMsg.weg{display:none}
+.ungueltig{border-color:#c92a2a!important;background:#fff5f5}
+.formel-fehler,.warn{color:#c92a2a;font-weight:700;font-size:.85rem}
+.diktat.an{background:#c92a2a;color:#fff}
+#bakAll{white-space:nowrap}
 #drawMsg:empty{display:none}
 #drawForm{display:flex;gap:6px;padding:6px;background:#24303a;align-items:center}
 #drawForm[hidden]{display:none!important}
@@ -244,6 +250,9 @@ body:has(.me) .toast{top:calc(130px + var(--safe-t));bottom:auto}
 .part-sum{margin:12px 0;border-radius:12px;overflow:hidden;background:#fff;border:1px solid var(--line)}
 .part-sum h3{margin:0;padding:10px 12px;background:var(--header);color:var(--header-fg);font-size:1rem}
 .part-sum p{margin:0;padding:10px 12px;font-weight:700}
+#lineNames{position:absolute;z-index:8;display:flex;flex-wrap:wrap;gap:6px;padding:8px;background:#1f2933;border-radius:12px;box-shadow:0 4px 16px rgba(0,0,0,.35);max-height:58%;overflow:auto}
+#lineNames[hidden]{display:none!important}
+#lineNames button{min-height:44px;border:0;border-radius:10px;background:#2f3b47;color:#fff;font-weight:700;padding:0 10px}
 #penBar{display:none;flex-wrap:wrap;gap:6px;padding:6px 8px;background:#111}
 #penBar.on{display:flex;position:absolute;left:0;right:0;bottom:0;z-index:4;max-height:46%;overflow:auto}
 #arrowLabels[hidden]{display:none!important}
@@ -256,7 +265,7 @@ body:has(.me) .toast{top:calc(130px + var(--safe-t));bottom:auto}
 #penBar .wht{background:#fff;color:#111;box-shadow:inset 0 0 0 2px #111}
 #penBar.pen #draw-dash{display:none}
 #penBar.ink [data-w]{display:none}
-#drawDock{flex:none;max-height:48vh;overflow:auto;background:#1f2933;padding-bottom:var(--safe-b)}
+#drawDock{flex:none;max-height:34vh;overflow:auto;background:#1f2933;padding-bottom:var(--safe-b)}
 #draw-grip{width:100%;min-height:48px;border:0;background:#0b7285;color:#fff;font-weight:800;font-size:1rem}
 #draw-grip[hidden]{display:none!important}
 .draw-history{display:flex;gap:6px;padding:6px 6px 0;background:#1f2933}
@@ -279,7 +288,7 @@ body:has(.me) .toast{top:calc(130px + var(--safe-t));bottom:auto}
 .draw-keep button{flex:1;min-height:44px;border:0;border-radius:12px;background:#2f3b47;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer}
 #draw-active{flex:1.2;min-height:44px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800}
 .draw-keep button span{font-size:1.3rem}
-.draw-tools button{min-height:48px;border:0;border-radius:12px;background:#2f3b47;color:#fff;font-size:.82rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer}
+.draw-tools button{min-height:44px;border:0;border-radius:10px;background:#2f3b47;color:#fff;font-size:.78rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer}
 .sk-row{display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line,#e6eaee)}
 .sk-row.missing{background:#fff4e6;border-radius:10px;padding:8px}
 .sk-row input[type="text"],.sk-row input:not([type="checkbox"]){min-height:44px;flex:1;min-width:0}
