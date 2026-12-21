@@ -12,7 +12,7 @@ import { resyncProjectSketches } from './sketch.js';
 import { mountDraw, paintDoc, paintAttribution } from './draw.js';
 import { sketchProposals, importLegacyStrokes, importLegacySketch, legacyStrokes, cloneSketchDoc, partSummary } from './plan.js';
 import { skizzeAusPdf } from './pdf-skizze.js';
-import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, luftbildAusschnitt, luftbildUmPunkt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, ohneQuellenhinweis, geokodiere, landAus, utmAusWgs, gebaeudeUmPunkt, hinweisKeinDienst, hinweisNurLuft, hinweisNurUmriss } from './kataster.js';
+import { meldung, sucheGemeinden, sucheGebaeude, lagePasst, leseUmfeld, bboxOf, grundrissDokument, katasterSkizzen, luftbildAusschnitt, luftbildUmPunkt, luftbildUrl, flugInfoUrl, parseFlugdatum, pixelAufBild, ohneQuellenhinweis, geokodiere, landAus, utmAusWgs, gebaeudeUmPunkt, hinweisKeinDienst, hinweisNurLuft, hinweisNurUmriss } from './kataster.js';
 import { gebaeudeAus, GEBAEUDE_FELDER } from './gebaeude.js';
 import { DACHFORMEN, dachVorschau, dachZeichnung, dachform } from './dachformen.js';
 import { AUFMASS_FORMEN, aufmassForm, aufmassFelder, aufmassVorschau, ergaenzeAufmass, aufmassZeichnung, kennzahlenText, komma } from './aufmass-blatt.js';
@@ -23,7 +23,7 @@ import { ladeKiEinstellungen, speichereKiEinstellungen, loescheKiSchluessel, KI_
 import { sichtbareProjekte, istArchiv } from './archiv.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.10.10';
+const APP_VERSION = 'baudoku-v1.10.11';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -1313,18 +1313,31 @@ async function viewKataster(pid) {
     if ($('#kNachbarn').checked) for (const g of umfeld.gebaeude) if (g.oid !== gewaehlt.oid) for (const r of g.rings) extras.push({ ring: r.ring, color: '#8ec8f5', dash: false });
     if ($('#kFlur').checked) for (const f of umfeld.flurstuecke) for (const r of f.rings) extras.push({ ring: r.ring, color: '#9aa5b1', dash: true });
     const mitMassen = !!$('#kMasse')?.checked;
-    const blank = grundrissDokument({ main, holes, extras, adresse, measured: mitMassen, attribution: land?.attribution || '' });
-    if (mitMassen) blank.katasterNaeherung = true;
-    const sheet = { id: uid(), projectId: pid, created: Date.now(), updated: Date.now(), title: mitMassen ? `${adresse} mit Näherungsmaßen` : `${adresse} blanko`, width: 1400, height: 1400, doc: blank, strokes: legacyStrokes(blank), nord: true, quelle: mitMassen ? 'Näherungswerte aus Kataster – vor Ort nachmessen' : '' };
-    await db.put('sheets', sheet);
+    const flur = !!$('#kFlur')?.checked;
+    const nachbarn = !!$('#kNachbarn')?.checked;
+    const luft = !!$('#kLuft')?.checked && (!land || land.dop);
+    const paket = katasterSkizzen({ adresse, main, holes, extras, flur, nachbarn, luftbild: luft, measured: mitMassen, attribution: land?.attribution || '' });
+    let foto = null;
     let luftHinweis = '';
-    if ($('#kLuft').checked && (!land || land.dop)) {
-      try { await speichereLuftbild(pid, project, main, adresse, $('#kUmriss').checked, land, null); }
+    if (luft) {
+      try { foto = await speichereLuftbild(pid, project, main, adresse, $('#kUmriss').checked, land, null); }
       catch (e) { console.error(e); luftHinweis = ' ' + meldung('luftbild'); }
     }
+    const jetzt = Date.now();
+    const angelegt = [];
+    for (const [i, skizze] of paket.sketches.entries()) {
+      const rec = {
+        id: uid(), projectId: pid, created: jetzt + i, updated: jetzt + (paket.sketches.length - i),
+        title: skizze.title, width: 1400, height: 1400, doc: skizze.doc, strokes: legacyStrokes(skizze.doc), nord: true,
+        quelle: mitMassen ? 'Näherungswerte aus Kataster – vor Ort nachmessen' : '',
+        hintergrundId: skizze.hintergrund && foto ? foto.id : null,
+      };
+      await db.put('sheets', rec);
+      angelegt.push(rec);
+    }
     await touchProject(pid);
-    toast('Skizze angelegt.' + luftHinweis);
-    go(`#/p/${pid}?tab=sketches`);
+    toast(paket.meldung + luftHinweis);
+    go(paket.doppelt ? `#/sheet/${angelegt[0].id}` : `#/p/${pid}?tab=sketches`);
   };
 }
 async function speichereLuftbild(pid, project, ring, adresse, umriss, land, punkt) {
@@ -1367,6 +1380,7 @@ async function speichereLuftbild(pid, project, ring, adresse, umriss, land, punk
   const rec = vorhanden || { id: uid(), projectId: pid, created: Date.now(), measure: emptyMeasure() };
   Object.assign(rec, { time, timeKind: flug ? 'exif' : 'import', lat: null, lon: null, acc: null, address: adresse, source: 'dop', caption, original, stamped: r.stamped, thumb: r.thumb, width: r.width, height: r.height });
   await db.put('photos', rec);
+  return rec;
 }
 async function viewAufmassFormen(pid) {
   const gruppen = ['Steildach', 'Flachdach'];
@@ -1624,9 +1638,15 @@ async function deleteSheetFlow(id) {
 }
 async function viewSheet(id) {
   const sheet = await db.get('sheets', id); if (!sheet) return go('#/');
+  let img = null;
+  if (sheet.hintergrundId) {
+    const hintergrund = await db.get('photos', sheet.hintergrundId);
+    const blob = hintergrund?.stamped || hintergrund?.original;
+    if (blob) { img = await loadImg(blob); cleanup.push(() => URL.revokeObjectURL(img._url)); }
+  }
   APP.innerHTML = '<div id="drawroot"></div>';
   const fotos = await db.byProject('photos', sheet.projectId);
-  const ed = mountDraw($('#drawroot'), { sheet, fotos, onOpenPhoto: (id) => go(`#/photo/${id}`), onBack: () => go(`#/p/${sheet.projectId}?tab=sketches`) });
+  const ed = mountDraw($('#drawroot'), { sheet, img, fotos, onOpenPhoto: (fotoId) => go(`#/photo/${fotoId}`), onBack: () => go(`#/p/${sheet.projectId}?tab=sketches`) });
   cleanup.push(() => ed.destroy());
   window.__baudoku.draw = ed;
 }

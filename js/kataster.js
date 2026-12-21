@@ -217,6 +217,38 @@ export function rahmen(main, extras) {
     toNorm([e, n]) { return [ox + ((e - originE) / span) * inner, oy + ((originN - n) / span) * inner]; },
   };
 }
+export function katasterPlan({ flur = false, nachbarn = false, luftbild = false, measured = false } = {}) {
+  const teile = [];
+  if (flur) teile.push('Flurstück');
+  if (nachbarn) teile.push('Nachbargebäude');
+  if (luftbild) teile.push('Luftbild');
+  if (!teile.length) {
+    return { doppelt: false, label: measured ? 'mit Näherungsmaßen' : 'blanko', meldung: 'Skizze angelegt.' };
+  }
+  const label = teile.length > 1 ? 'Komplett' : `mit ${teile[0]}`;
+  return { doppelt: true, label, meldung: `2 Skizzen erstellt (${label} + Blanko)` };
+}
+
+export function katasterSkizzen({ adresse = '', main, holes = [], extras = [], flur = false, nachbarn = false, luftbild = false, measured = false, attribution = '' } = {}) {
+  const plan = katasterPlan({ flur, nachbarn, luftbild, measured });
+  const bau = (mitExtras) => {
+    const doc = grundrissDokument({ main, holes, extras: mitExtras ? extras : [], measured, adresse, attribution });
+    if (measured) doc.katasterNaeherung = true;
+    return doc;
+  };
+  if (!plan.doppelt) {
+    const title = measured ? `${adresse} mit Näherungsmaßen` : `${adresse} blanko`;
+    return { ...plan, sketches: [{ rolle: 'haupt', title, doc: bau(false), hintergrund: false }] };
+  }
+  return {
+    ...plan,
+    sketches: [
+      { rolle: 'haupt', title: `${adresse} · ${plan.label}`, doc: bau(true), hintergrund: !!luftbild },
+      { rolle: 'blanko', title: `${adresse} · Blanko`, doc: bau(false), hintergrund: false },
+    ],
+  };
+}
+
 export function grundrissDokument({ main, holes = [], extras = [], measured = false, adresse = '', attribution = '' }) {
   const view = rahmen(main, extras.map((e) => e.ring));
   let doc = emptyDoc();
