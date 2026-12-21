@@ -649,7 +649,7 @@ export function maleModell(ctx, modell, cam, w, h) {
   const mitte = mitteVon(modell);
   const proj = (p) => {
     const q = kameraPunktVon(modell, cam, p);
-    const scale = (Math.min(w, h) * 0.62) / (spannweiteVon(modell) * (cam.dist || 1));
+    const scale = (Math.min(w, h) * 0.52) / (spannweiteVon(modell) * (cam.dist || 1));
     return {
       x: w / 2 + (q.x + (cam.panX || 0)) * scale,
       y: h / 2 - (q.z + (cam.panY || 0)) * scale,
@@ -756,7 +756,9 @@ export function renderModell(modell, ansicht = {}, groesse = {}) {
 
 export function mount3d(canvas, modell) {
   const ctx = canvas.getContext('2d');
-  const cam = { yaw: 0.7, pitch: 0.48, dist: 1, panX: 0, panY: 0 };
+  const cam = modell?.form === 'pultdach'
+    ? { yaw: 2.35, pitch: 0.42, dist: 1.05, panX: 0, panY: 0 }
+    : { yaw: 0.7, pitch: 0.48, dist: 1, panX: 0, panY: 0 };
   let live = modell;
   let raf = 0;
   const pointers = new Map();
@@ -811,7 +813,7 @@ export function mount3d(canvas, modell) {
       const dist = Math.hypot(a.x - b.x, a.y - b.y);
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       if (lastPinch) {
-        cam.dist = Math.max(0.45, Math.min(3.2, cam.dist * (lastPinch / (dist || 1))));
+        cam.dist = Math.max(0.82, Math.min(2.4, cam.dist * (lastPinch / (dist || 1))));
         if (lastMid) {
           cam.panX += (mid.x - lastMid.x) * 0.01 * cam.dist;
           cam.panY -= (mid.y - lastMid.y) * 0.01 * cam.dist;
@@ -828,7 +830,7 @@ export function mount3d(canvas, modell) {
   }
   function onWheel(ev) {
     ev.preventDefault();
-    cam.dist = Math.max(0.45, Math.min(3.2, cam.dist * (ev.deltaY > 0 ? 1.08 : 0.92)));
+    cam.dist = Math.max(0.82, Math.min(2.4, cam.dist * (ev.deltaY > 0 ? 1.08 : 0.92)));
     anfordern();
   }
   function onContext(ev) { ev.preventDefault(); }

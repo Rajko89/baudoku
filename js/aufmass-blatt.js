@@ -1,7 +1,7 @@
 // Aufmaß-Blatt: Dachmaße eintragen, abgeleitete Werte vorschlagen, 2D-Skizze erzeugen.
 import { parseNum, fmtNum } from './util.js';
 import { dachZeichnung, dachVorschau } from './dachformen.js';
-import { flaecheAusSparren, sattelGesamt, sparrenAusLauf } from './dach-rechnen.js';
+import { flaecheAusSparren, sattelGesamt, sparrenAusLauf, flachFlaeche } from './dach-rechnen.js';
 import { evaluateFaces, findCycles, nodeById, splitEdgeAtMany } from './plan.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -162,7 +162,9 @@ export function ergaenzeAufmass(formId, eingabe = {}, manuell = []) {
     const S = werte.schenkel ?? STANDARD.schenkel;
     const T = werte.steg ?? STANDARD.steg;
     const grund = formId === 'flach-l' ? r2(L * B - (L - S) * (B - T)) : r2(L * B);
-    const dach = r2(grund + 2 * U * (formId === 'flach-l' ? L + B : L + B));
+    const dach = formId === 'flach-rechteck'
+      ? (flachFlaeche(L, B, U) ?? grund)
+      : r2(grund + 2 * U * (L + B) + 4 * U * U);
     setzen('dachflaeche', dach);
     setzen('firsthoehe', H);
     return fertig(formId, werte, fest, { dachflaeche: werte.dachflaeche, traufhoehe: werte.traufhoehe, firsthoehe: werte.traufhoehe, neigung: 0, grundflaeche: grund });

@@ -17,8 +17,9 @@ button,input,select,textarea{font:inherit;color:inherit}
 .splash{display:flex;align-items:center;justify-content:center;height:100vh;color:var(--muted)}
 /* header */
 .hdr{position:sticky;top:0;z-index:20;background:var(--header);color:var(--header-fg);display:flex;align-items:center;gap:6px;padding:calc(6px + var(--safe-t)) 8px 6px;min-height:60px}
-.hdr h1{flex:1;font-size:1.15rem;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hdr .sub{display:block;font-size:.78rem;font-weight:400;opacity:.75}
+.hdr h1{flex:1;min-width:0;font-size:1.15rem;margin:0;line-height:1.2}
+.hdr .sub{display:block;font-size:.78rem;font-weight:400;opacity:.85;white-space:normal;overflow-wrap:anywhere}
+code.formel{white-space:nowrap}
 .ib{min-width:var(--tap);min-height:48px;border:0;background:transparent;color:inherit;font-size:1.5rem;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
 .ib:active{background:rgba(255,255,255,.15)}
 .hdr .ib:active{background:var(--header-press)}
@@ -266,6 +267,11 @@ body:has(.me) .toast{top:calc(130px + var(--safe-t));bottom:auto}
 #penBar .wht{background:#fff;color:#111;box-shadow:inset 0 0 0 2px #111}
 #penBar.pen #draw-dash{display:none}
 #penBar.ink [data-w]{display:none}
+.face-info{flex:none;max-height:18vh;overflow:auto;background:#fff;color:#14181d;padding:8px 10px;font-size:.9rem;border-top:1px solid var(--line)}
+.face-info[hidden]{display:none!important}
+.draw-assist{flex:none;display:flex;flex-wrap:wrap;gap:4px;padding:4px 6px;background:#24303a}
+.draw-assist button{flex:1 1 30%;min-height:44px;border:0;border-radius:10px;background:#2f3b47;color:#fff;font-weight:700;padding:0 8px;white-space:normal;line-height:1.15}
+.draw-assist button.on{background:var(--accent)}
 #drawDock{flex:none;max-height:34vh;overflow:auto;background:#1f2933;padding-bottom:var(--safe-b)}
 #draw-grip{width:100%;min-height:48px;border:0;background:#0b7285;color:#fff;font-weight:800;font-size:1rem}
 #draw-grip[hidden]{display:none!important}
@@ -289,7 +295,7 @@ body:has(.me) .toast{top:calc(130px + var(--safe-t));bottom:auto}
 .draw-keep button{flex:1;min-height:44px;border:0;border-radius:12px;background:#2f3b47;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer}
 #draw-active{flex:1.2;min-height:44px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800}
 .draw-keep button span{font-size:1.3rem}
-.draw-tools button{min-height:44px;border:0;border-radius:10px;background:#2f3b47;color:#fff;font-size:.78rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer}
+.draw-tools button{min-height:44px;border:0;border-radius:10px;background:#2f3b47;color:#fff;font-size:.78rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer;white-space:normal;text-align:center;line-height:1.15;padding:4px}
 .sk-row{display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line,#e6eaee)}
 .sk-row.missing{background:#fff4e6;border-radius:10px;padding:8px}
 .sk-row input[type="text"],.sk-row input:not([type="checkbox"]){min-height:44px;flex:1;min-width:0}

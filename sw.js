@@ -1,8 +1,8 @@
 // Service Worker: App-Shell offline verfügbar (Cache-first), Daten liegen in IndexedDB.
 // Alle URLs werden relativ zum Skript aufgelöst, damit die App unter einem Unterpfad
 // (z. B. https://rajko89.github.io/baudoku/) funktioniert.
-// v1.10.9: Mengenliste, Foto-Pins, Dachausrichtung und optionale Unterschrift.
-const VERSION = 'baudoku-v1.10.9';
+// v1.10.10: Nachtest, Flachdach-Überstand, Export-Zähler und Editor.
+const VERSION = 'baudoku-v1.10.10';
 const ASSET_PATHS = [
   './',
   './index.html',

@@ -17,13 +17,13 @@ import { gebaeudeAus, GEBAEUDE_FELDER } from './gebaeude.js';
 import { DACHFORMEN, dachVorschau, dachZeichnung, dachform } from './dachformen.js';
 import { AUFMASS_FORMEN, aufmassForm, aufmassFelder, aufmassVorschau, ergaenzeAufmass, aufmassZeichnung, kennzahlenText, komma } from './aufmass-blatt.js';
 import { baueModell, mount3d } from './aufmass-3d.js';
-import { mengenListe, mengenCsv, DACHAUSRICHTUNG, ausrichtungText, berlinDatum, deZahl } from './mengen.js';
+import { mengenListe, mengenCsv, DACHAUSRICHTUNG, ausrichtungText, berlinDatum, deZahl, stueck, istFlaechenskizze, skizzenZaehler } from './mengen.js';
 
 import { ladeKiEinstellungen, speichereKiEinstellungen, loescheKiSchluessel, KI_MODELLE, KI_MODELL_STANDARD, KI_MAX_FOTOS, KI_TYPEN, flaechenListe, frageGemini, testeVerbindung, promptAufbauten, promptSkizze, parseAufbautenAntwort, parseSkizzeAntwort, zaehleTreffer, setzeAufbauten, grundskizzeAusKi, komprimiereBild, komprimierungFuer } from './ki.js';
 import { sichtbareProjekte, istArchiv } from './archiv.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.10.9';
+const APP_VERSION = 'baudoku-v1.10.10';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {
@@ -488,7 +488,7 @@ async function viewProject(pid, tab, q) {
       <button class="btn block" id="amSum" style="margin-top:8px">Gesamtfläche aus Auswahl</button>
       <button class="btn block" id="openSketch" style="margin-top:8px">Flächenskizze</button>
       <p class="small">Flächen entstehen im Zeichen-Editor: Foto oder leeres Blatt, Kante antippen, Maß eintragen, Ecke als rechten Winkel festlegen.</p>
-      <p class="small" style="margin-top:12px">Einzelmaße werden nicht zu einer pauschalen Summe addiert. Eine Gesamtfläche entsteht nur aus angehakten, fachlich gleichen m²-Flächen. Rechenausdrücke wie <code>2*4,5+1,2</code> sind möglich.</p>`;
+      <p class="small" style="margin-top:12px">Einzelmaße werden nicht zu einer pauschalen Summe addiert. Eine Gesamtfläche entsteht nur aus angehakten, fachlich gleichen m²-Flächen. Rechenausdrücke wie <code class="formel">2*4,5+1,2</code> sind möglich.</p>`;
     if ($('#mengenCsv')) $('#mengenCsv').onclick = () => ladeMengen(p, mengen);
     $('#amAdd').onclick = async () => { const n = am.length + 1; await db.put('aufmass', { id: uid(), projectId: pid, order: Date.now(), pos: String(n).padStart(2, '0'), bez: '', menge: null, expr: '', einheit: 'm²' }); reload(); };
     $('#amSketch').onclick = () => sketchImport(pid, photos, reload);
@@ -563,7 +563,7 @@ async function viewProject(pid, tab, q) {
       <button class="btn block" id="editPhotos" style="margin-top:8px">Foto bearbeiten</button>
       <div id="copyBox"></div>
       <p class="small">Freie Skizze (leeres Blatt) und Zeichnen auf einem Foto nutzen denselben Editor. Eine übernommene Skizze ist eine eigene Kopie.</p>
-      <div id="sheetList" style="margin-top:10px">${sheets.map(s => `<div class="card" style="display:flex;align-items:center;gap:8px"><div class="meta" style="flex:1" data-nav="#/sheet/${s.id}"><div class="t">${esc(s.title || 'Freie Skizze')}</div><div class="small">${s.aufmass ? 'Aufmaß · ' : ''}${(s.doc?.edges || []).length ? `${s.doc.edges.length} Linien` : `${(s.strokes || []).length} Striche`}</div></div>${s.aufmass ? `<button type="button" class="btn sm" data-nav="#/aufmass3d/${s.id}">3D</button>` : ''}<button type="button" class="btn danger del" data-del-sheet="${s.id}">Löschen</button></div>`).join('') || '<p class="small">Noch kein leeres Blatt.</p>'}
+      <div id="sheetList" style="margin-top:10px">${sheets.map(s => `<div class="card" style="display:flex;align-items:center;gap:8px"><div class="meta" style="flex:1" data-nav="#/sheet/${s.id}"><div class="t">${esc(s.title || 'Freie Skizze')}</div><div class="small">${s.aufmass ? 'Aufmaß · ' : ''}${(s.doc?.edges || []).length ? stueck(s.doc.edges.length, 'Linie', 'Linien') : stueck((s.strokes || []).length, 'Strich', 'Striche')}</div></div>${s.aufmass ? `<button type="button" class="btn sm" data-nav="#/aufmass3d/${s.id}">3D</button>` : ''}<button type="button" class="btn danger del" data-del-sheet="${s.id}">Löschen</button></div>`).join('') || '<p class="small">Noch kein leeres Blatt.</p>'}
       ${fotoSkizzen.map((p) => `<div class="card" data-nav="#/draw/${p.id}"><div class="meta"><div class="t">${esc(p.caption || 'Foto-Skizze')}</div><div class="small">Foto-Skizze</div></div></div>`).join('')}
       <h3 class="sec">Flächenskizze</h3>
       <div id="skList">${sketches.map(s => `<div class="card" data-nav="#/sketch/${s.id}"><div class="meta"><div class="t">${esc(s.title || 'Flächenskizze')}</div><div class="small">${(s.faces || []).length} Flächen · ${(s.edges || []).length} Kanten</div></div></div>`).join('') || '<p class="small">Keine ältere Flächenskizze.</p>'}</div>`;
@@ -591,8 +591,8 @@ async function viewProject(pid, tab, q) {
       <label class="chk"><input type="checkbox" id="oNo" checked> Notizen (${notes.length})</label>
       <label class="chk"><input type="checkbox" id="oAm" checked> Aufmaß-Tabelle (${am.length})</label>
       <label class="chk"><input type="checkbox" id="oMi" checked> Aufmaß-Bilder mit Bemaßung (${photos.filter(x => x.measure?.items?.length).length})</label>
-      <label class="chk"><input type="checkbox" id="oSk" checked> Flächenskizzen und Rechenwege (${sketches.length})</label>
-      <label class="chk"><input type="checkbox" id="oSheet" checked> Freie Skizzen (${sheets.length})</label>
+      <label class="chk"><input type="checkbox" id="oSk" checked> Flächenskizzen und Rechenwege (${skizzenZaehler(sheets, sketches).flaeche})</label>
+      <label class="chk"><input type="checkbox" id="oSheet" checked> Freie Skizzen (${skizzenZaehler(sheets, sketches).frei})</label>
       <button class="btn primary block" id="mkPdf" style="margin-top:8px">📄 PDF erstellen</button><div id="pdfOut" style="margin-top:10px"></div></div>
       ${mengenKarte(p, sheets, sketches, photos)}
       ${unterschriftKarte(p)}
@@ -605,7 +605,15 @@ async function viewProject(pid, tab, q) {
       try {
         const opts = { includePhotos: $('#oPh').checked, stamped: $('#oSt').checked, includeNotes: $('#oNo').checked, includeAufmass: $('#oAm').checked, includeMeasureImgs: $('#oMi').checked, includeSketches: $('#oSk').checked, includeSheets: $('#oSheet').checked };
         const fresh = await settings();
-        const blob = await buildPdf({ project: p, photos, notes, aufmass: am, sketches, sheets, settings: fresh, opts, progress: t => out.textContent = 'PDF wird erstellt … ' + t });
+        const flaechenBlaetter = sheets.filter(istFlaechenskizze);
+        const freieBlaetter = sheets.filter((s) => !s.aufmass && !istFlaechenskizze(s));
+        const aufmassBlaetter = sheets.filter((s) => s.aufmass);
+        const pdfSheets = [
+          ...(opts.includeSheets ? freieBlaetter : []),
+          ...(opts.includeSheets || opts.includeAufmass ? aufmassBlaetter : []),
+          ...(opts.includeSketches ? flaechenBlaetter : []),
+        ];
+        const blob = await buildPdf({ project: p, photos, notes, aufmass: am, sketches: opts.includeSketches ? sketches : [], sheets: pdfSheets, settings: fresh, opts, progress: t => out.textContent = 'PDF wird erstellt … ' + t });
         const name = `Baudoku_${safeName(p.name)}_${isoDate()}.pdf`;
         window.__baudoku.lastPdf = blob;
         showFileActions(out, blob, name, `Baudokumentation ${p.name}`);
@@ -1355,7 +1363,9 @@ async function speichereLuftbild(pid, project, ring, adresse, umriss, land, punk
   if (land?.attribution) zeilen.push(land.attribution);
   zeilen.push(datum ? `Bildflug: ${datum}` : 'Aufnahmedatum nicht angegeben');
   const caption = zeilen.join('\n');
-  const rec = { id: uid(), projectId: pid, created: Date.now(), time, timeKind: flug ? 'exif' : 'import', lat: null, lon: null, acc: null, address: adresse, source: 'dop', caption, original, stamped: r.stamped, thumb: r.thumb, width: r.width, height: r.height, measure: emptyMeasure() };
+  const vorhanden = (await db.byProject('photos', pid)).find((p) => p.source === 'dop' && (p.address || '') === adresse);
+  const rec = vorhanden || { id: uid(), projectId: pid, created: Date.now(), measure: emptyMeasure() };
+  Object.assign(rec, { time, timeKind: flug ? 'exif' : 'import', lat: null, lon: null, acc: null, address: adresse, source: 'dop', caption, original, stamped: r.stamped, thumb: r.thumb, width: r.width, height: r.height });
   await db.put('photos', rec);
 }
 async function viewAufmassFormen(pid) {

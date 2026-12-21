@@ -20,3 +20,10 @@ export function sattelGesamt(trauflaenge, sparren) {
   const seite = sattelSeite(trauflaenge, sparren);
   return seite == null ? null : r2(seite * 2);
 }
+
+/** Rechteckiges Flachdach inklusive Überstand. Die vier Eckquadrate gehören dazu. */
+export function flachFlaeche(laenge, breite, ueberstand = 0) {
+  const u = Math.max(0, +ueberstand || 0);
+  if (!(laenge > 0) || !(breite > 0)) return null;
+  return r2((laenge + 2 * u) * (breite + 2 * u));
+}

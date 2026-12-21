@@ -152,7 +152,8 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
     progress('3D-Modell ' + (sh.title || aufmassForm(daten.form).name));
     newPage();
     h1('3D-Modell');
-    const bilder = PDF_ANSICHTEN.map((ansicht) => {
+    const ansichten = modell.form === 'pultdach' ? PDF_ANSICHTEN.map((a) => ({ ...a, yaw: a.yaw + 1.7, pitch: 0.4 })) : PDF_ANSICHTEN;
+    const bilder = ansichten.map((ansicht) => {
       const c = renderModell(modell, ansicht, { width: 1400, height: 1000 });
       return { titel: ansicht.titel, data: c.toDataURL('image/jpeg', 0.9), w: c.width, h: c.height };
     });
