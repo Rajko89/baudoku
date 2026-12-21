@@ -1,8 +1,8 @@
 // Service Worker: App-Shell offline verfügbar (Cache-first), Daten liegen in IndexedDB.
 // Alle URLs werden relativ zum Skript aufgelöst, damit die App unter einem Unterpfad
 // (z. B. https://rajko89.github.io/baudoku/) funktioniert.
-// v1.10.5: bis zu 12 Fotos für die KI-Auswertung.
-const VERSION = 'baudoku-v1.10.5';
+// v1.10.6: schnelle Navigation nach dem Zeichnen darf die nächste Ansicht nicht mehr überschreiben.
+const VERSION = 'baudoku-v1.10.6';
 const ASSET_PATHS = [
   './',
   './index.html',
