@@ -145,7 +145,7 @@ export async function buildPdf({ project, photos, notes, aufmass, sketches = [],
     const daten = sh?.aufmass || sh?.doc?.aufmass;
     if (!daten?.form || !aufmassForm(daten.form)) return;
     const stand = ergaenzeAufmass(daten.form, daten.werte || {}, daten.manuell || []);
-    const modell = baueModell(daten.form, stand.werte, stand.manuell);
+    const modell = baueModell(daten.form, stand.werte, stand.manuell, sh.doc || null);
     if (!modell) return;
     progress('3D-Modell ' + (sh.title || aufmassForm(daten.form).name));
     newPage();

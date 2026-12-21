@@ -1,8 +1,8 @@
 // Service Worker: App-Shell offline verfügbar (Cache-first), Daten liegen in IndexedDB.
 // Alle URLs werden relativ zum Skript aufgelöst, damit die App unter einem Unterpfad
 // (z. B. https://rajko89.github.io/baudoku/) funktioniert.
-// v1.10.7: Aufmaß, Skizze, 3D und PDF rechnen mit derselben Dachfläche.
-const VERSION = 'baudoku-v1.10.7';
+// v1.10.8: 3D-Modell mit Dachrinne, Fallrohren und Skizzen-Symbolen.
+const VERSION = 'baudoku-v1.10.8';
 const ASSET_PATHS = [
   './',
   './index.html',
