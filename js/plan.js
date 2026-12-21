@@ -888,7 +888,7 @@ export function addShape(doc, shape) {
   const d = clone(doc);
   d.shapes = d.shapes || [];
   const id = nid(d, 'h');
-  const extra = ['damage', 'leak', 'water', 'gutter', 'penetration', 'mark', 'gully', 'luefter', 'sekurant', 'kamin', 'lichtkuppel', 'dachausstieg', 'velux', 'gaube', 'fenster'].includes(shape.kind);
+  const extra = ['damage', 'leak', 'water', 'gutter', 'penetration', 'mark', 'gully', 'regenfallrohr', 'luefter', 'sekurant', 'kamin', 'lichtkuppel', 'rwa', 'dachausstieg', 'velux', 'gaube', 'fenster'].includes(shape.kind);
   const kind = extra ? shape.kind : shape.kind === 'circle' ? 'circle' : shape.kind === 'arrow' ? 'arrow' : 'rect';
   const row = { id, kind, x: shape.x, y: shape.y, color: shape.color || '#111111', dash: !!shape.dash };
   if (kind === 'arrow') {

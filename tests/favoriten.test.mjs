@@ -43,5 +43,7 @@ test('vorbeschriftete Symbole behalten Kreis oder Viereck und den Text', () => {
   assert.equal(LABELED_SYMBOLS.kamin.mark, 'K');
   assert.equal(LABELED_SYMBOLS.lichtkuppel.mark, 'LK');
   assert.equal(LABELED_SYMBOLS.sekurant.color, '#2b8a3e');
+  assert.equal(LABELED_SYMBOLS.gully.label, 'Ablauf');
+  assert.equal(LABELED_SYMBOLS.sekurant.label, 'Sekuranten');
   assert.equal(doc.shapes[2].d, 0.048);
 });

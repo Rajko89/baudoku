@@ -114,16 +114,16 @@ try {
     for (const name of ['Schaden', 'Wasserlauf', 'Dachrinne']) {
       assert.equal(await page.locator('#symbolBar button').filter({ hasText: name }).count(), 0, name);
     }
-    await page.locator('#symbolBar button', { hasText: 'Gully' }).evaluate((el) => el.scrollIntoView({ inline: 'start', block: 'nearest' }));
+    await page.locator('#symbolBar button', { hasText: 'Ablauf' }).evaluate((el) => el.scrollIntoView({ inline: 'start', block: 'nearest' }));
     if (tag === '390') await page.screenshot({ path: join(art, 'baudoku-symbolpalette-390.png') });
-    for (const name of ['Gully', 'Lüfter', 'Sekurant', 'Kamin', 'Lichtkuppel', 'Fenster']) {
-      const b = page.locator('#symbolBar button', { hasText: name });
+    for (const name of ['Ablauf', 'Lüfter', 'Sekuranten', 'Kamin', 'Lichtkuppel', 'Fenster']) {
+      const b = page.locator('#symbolBar button', { hasText: new RegExp('^' + name + '$') });
       const box = await b.boundingBox();
       assert.ok(box && box.height >= 48, name);
       await b.click();
     }
     const shapes = await page.evaluate(() => window.__baudoku.draw.shapes().map((s) => ({ kind: s.kind, text: s.text, color: s.color, d: s.d })));
-    assert.deepEqual(shapes.map((s) => s.text), ['Gully', 'Lüfter', 'Sekurant', 'Kamin', 'Lichtkuppel', 'Fenster']);
+    assert.deepEqual(shapes.map((s) => s.text), ['Ablauf', 'Lüfter', 'Sekuranten', 'Kamin', 'Lichtkuppel', 'Fenster']);
     const luefter = shapes.find((s) => s.kind === 'luefter');
     const gully = shapes.find((s) => s.kind === 'gully');
     assert.equal(luefter.color, '#e03131');

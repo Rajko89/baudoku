@@ -76,11 +76,13 @@ export const LINE_COLORS = [
 ];
 const ICON_KINDS = new Set(['damage', 'leak', 'water', 'gutter', 'penetration', 'mark']);
 export const LABELED_SYMBOLS = {
-  gully: { label: 'Gully', shape: 'circle' },
+  gully: { label: 'Ablauf', shape: 'circle', color: '#4dabf7', fill: '#a5d8ff', mark: 'x', fest: true },
+  regenfallrohr: { label: 'Regenfallrohr', shape: 'circle', color: '#1864ab', fill: '#1864ab', fest: true },
   luefter: { label: 'Lüfter', shape: 'circle', color: '#e03131', mark: 'slash' },
-  sekurant: { label: 'Sekurant', shape: 'circle', color: '#2b8a3e' },
+  sekurant: { label: 'Sekuranten', shape: 'circle', color: '#2b8a3e', fill: '#2b8a3e', fest: true },
   kamin: { label: 'Kamin', shape: 'rect', mark: 'K' },
   lichtkuppel: { label: 'Lichtkuppel', shape: 'rect', mark: 'LK' },
+  rwa: { label: 'RWA Lichtkuppel', shape: 'rect', mark: 'RWA' },
   dachausstieg: { label: 'Dachausstieg', shape: 'rect', mark: 'DA' },
   velux: { label: 'VELUX Fenster', shape: 'rect', mark: 'V' },
   gaube: { label: 'Gaube', shape: 'rect', mark: 'G' },
@@ -89,7 +91,7 @@ export const LABELED_SYMBOLS = {
 export const SYMBOL_MIN = 0.035;
 export const SYMBOL_MIN_TINY = 0.018;
 export const SYMBOL_LEGACY = 0.075;
-const TINY_SYMBOLS = new Set(['gully', 'luefter', 'sekurant']);
+const TINY_SYMBOLS = new Set(['gully', 'regenfallrohr', 'luefter', 'sekurant']);
 export function symbolSizeMin(kind) {
   return TINY_SYMBOLS.has(kind) ? SYMBOL_MIN_TINY : SYMBOL_MIN;
 }
@@ -100,7 +102,7 @@ export function clampSymbolSize(d, kind) {
 }
 export function labeledMarkFont(side, mark) {
   const text = String(mark || '');
-  const ratio = text.length > 1 ? 0.46 : 0.62;
+  const ratio = text.length > 2 ? 0.38 : text.length > 1 ? 0.46 : 0.62;
   return Math.max(1, side * ratio);
 }
 const LABELED_KINDS = new Set(Object.keys(LABELED_SYMBOLS));
@@ -113,13 +115,13 @@ const FORM_TOOLS = [
 ];
 const STAMP_BUTTONS = [
   ['mark', 'Punkt'], ['leak', 'Undicht'], ['penetration', 'Durchdringung'],
-  ['gully', 'Gully'], ['luefter', 'Lüfter'], ['sekurant', 'Sekurant'],
-  ['kamin', 'Kamin'], ['lichtkuppel', 'Lichtkuppel'], ['dachausstieg', 'Dachausstieg'], ['velux', 'VELUX Fenster'], ['gaube', 'Gaube'], ['fenster', 'Fenster'],
+  ['gully', 'Ablauf'], ['regenfallrohr', 'Regenfallrohr'], ['luefter', 'Lüfter'], ['sekurant', 'Sekuranten'],
+  ['kamin', 'Kamin'], ['lichtkuppel', 'Lichtkuppel'], ['rwa', 'RWA Lichtkuppel'], ['dachausstieg', 'Dachausstieg'], ['velux', 'VELUX Fenster'], ['gaube', 'Gaube'], ['fenster', 'Fenster'],
 ];
 const SYMBOL_BUTTONS = [...FORM_TOOLS.map(([k, name]) => [k, name]), ...STAMP_BUTTONS];
 const LEGEND_NAMES = {
   arrow: 'Pfeil', mark: 'Punkt', damage: 'Schaden', leak: 'Undicht', water: 'Wasserlauf', gutter: 'Dachrinne', penetration: 'Durchdringung',
-  gully: 'Gully', luefter: 'Lüfter', sekurant: 'Sekurant', kamin: 'Kamin', lichtkuppel: 'Lichtkuppel', dachausstieg: 'Dachausstieg', velux: 'VELUX Fenster', gaube: 'Gaube', fenster: 'Fenster',
+  gully: 'Ablauf', regenfallrohr: 'Regenfallrohr', luefter: 'Lüfter', sekurant: 'Sekuranten', kamin: 'Kamin', lichtkuppel: 'Lichtkuppel', rwa: 'RWA Lichtkuppel', dachausstieg: 'Dachausstieg', velux: 'VELUX Fenster', gaube: 'Gaube', fenster: 'Fenster',
 };
 const LEGEND_ORDER = Object.keys(LEGEND_NAMES);
 function edgeLook(e) {
@@ -357,15 +359,16 @@ function paintLabeled(ctx, s, x, y, r, selected, z = 1) {
     ctx.lineWidth = 2 * z;
     ctx.stroke();
   }
-  const color = s.color || spec.color || '#111111';
+  const color = spec.fest ? (spec.color || '#111111') : (s.color || spec.color || '#111111');
   ctx.strokeStyle = color;
-  ctx.fillStyle = color;
+  ctx.fillStyle = spec.fill || color;
   const cr = r * 0.72;
   const preferred = Math.max(1.25, Math.min(2.1 * z, cr * 0.28));
   ctx.lineWidth = Math.min(preferred, Math.max(1, cr * 0.42));
   if (spec.shape === 'circle') {
     ctx.beginPath();
     ctx.arc(x, y, cr, 0, Math.PI * 2);
+    if (spec.fill) ctx.fill();
     ctx.stroke();
     if (spec.mark === 'slash') {
       const ext = cr * 1.18;
@@ -373,6 +376,17 @@ function paintLabeled(ctx, s, x, y, r, selected, z = 1) {
       ctx.beginPath();
       ctx.moveTo(x - u, y + u);
       ctx.lineTo(x + u, y - u);
+      ctx.stroke();
+    }
+    if (spec.mark === 'x') {
+      const u = cr * 0.48;
+      ctx.strokeStyle = '#111111';
+      ctx.lineWidth = Math.max(1.4, cr * 0.22);
+      ctx.beginPath();
+      ctx.moveTo(x - u, y - u);
+      ctx.lineTo(x + u, y + u);
+      ctx.moveTo(x + u, y - u);
+      ctx.lineTo(x - u, y + u);
       ctx.stroke();
     }
   } else {
@@ -398,7 +412,7 @@ function legendItems(doc) {
   return LEGEND_ORDER.filter((kind) => shapes.some((s) => s.kind === kind)).map((kind) => {
     const own = shapes.filter((s) => s.kind === kind);
     const spec = LABELED_SYMBOLS[kind];
-    const colors = [...new Set(own.map((s) => String(s.color || spec?.color || '#111111').toLowerCase()))];
+    const colors = [...new Set(own.map((s) => String((spec?.fest ? spec.color : s.color) || spec?.color || '#111111').toLowerCase()))];
     return { kind, name: LEGEND_NAMES[kind], color: colors.length === 1 ? colors[0] : (spec?.color || '#111111') };
   });
 }
@@ -2927,6 +2941,7 @@ export function mountDraw(root, { photo, sheet, sketch, img, onBack }) {
     },
     edgeEnds: () => doc.edges.map((e) => { const a = nodeById(doc, e.a), b = nodeById(doc, e.b); const look = edgeLook(e); return { label: e.label, name: e.name || '', title: edgeTitle(e), measureText: namedMeasure(e), x1: a?.x, y1: a?.y, x2: b?.x, y2: b?.y, free: !!e.free, m: e.measure ? e.measure.value : null, unit: e.measure?.unit || null, color: look.color, dash: look.dash }; }),
     shapes: () => (doc.shapes || []).map((s) => ({ kind: s.kind, x: s.x, y: s.y, x2: s.x2, y2: s.y2, text: s.text || '', side: s.side === -1 ? -1 : 1, w: s.w, h: s.h, d: s.d, color: s.color, dash: !!s.dash, symbol: !!s.symbol })),
+    legend: () => legendItems(doc).map((item) => item.name),
     dims: () => (doc.dims || []).map((d) => ({ ...d, text: dimCaption(d) })),
     markers: () => (doc.markers || []).map((m) => ({ ...m })),
     scaleOn: () => !!doc.scale,

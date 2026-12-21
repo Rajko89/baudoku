@@ -20,7 +20,7 @@ import { ladeKiEinstellungen, speichereKiEinstellungen, loescheKiSchluessel, KI_
 import { sichtbareProjekte, istArchiv } from './archiv.js';
 import { sumSelected, formatCalcText } from './sketch-calc.js';
 
-const APP_VERSION = 'baudoku-v1.10.2';
+const APP_VERSION = 'baudoku-v1.10.3';
 const APP = $('#app');
 const DEFAULTS = { firma: '', bearbeiter: '', geocode: true, stampFirma: true, stampTime: false, pdfStamped: true, header: 'blue' };
 function applyHeader(id) {

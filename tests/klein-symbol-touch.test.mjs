@@ -43,7 +43,7 @@ try {
       await fire('pointerup', pts[pts.length - 1]);
     };
     await page.locator('#draw-symbols').click();
-    for (const name of ['Gully', 'Lüfter', 'Kamin']) {
+    for (const name of ['Ablauf', 'Lüfter', 'Kamin']) {
       await page.locator('#symbolBar button', { hasText: name }).scrollIntoViewIfNeeded();
       await page.locator('#symbolBar button', { hasText: name }).click();
     }
